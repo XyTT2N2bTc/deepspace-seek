@@ -314,3 +314,31 @@ describe('@P1', () => {
     assert.throws(() => p.reveal('nope'), { name: 'TypeError' });
   });
 });
+
+describe('@P2', () => {
+  test('拆区块后退回可开并清空各层与任务', () => {
+    const { dss, events } = background();
+    const p = dss.place;
+    const node = p.touch('stn');
+    dss.grid.put('stn', 0, 0, 1, 1, st('relay'));
+    node.tasks = {
+      task_1: {
+        kind: 'build',
+      },
+    };
+    node.extra = 1;
+    assert.equal(p.close('stn'), true);
+    assert.equal(p.state('stn'), 'available');
+    assert.equal(p.node('stn'), node);
+    assert.deepEqual(plain(node.layers), {});
+    assert.deepEqual(Object.keys(node).sort(), ['children', 'layers', 'state']);
+    assert.equal(dss.grid.get('stn', 0, 0), null);
+    assert.deepEqual(events, [['placestate', { id: 'stn', from: 'open', to: 'available' }]]);
+    assert.equal(p.close('stn'), false);
+    assert.equal(p.close('hid'), false);
+    assert.equal(p.node('hid'), undefined);
+    assert.equal(events.length, 1);
+    assert.throws(() => p.close('planet'), { name: 'TypeError' });
+    assert.equal(p.state('planet'), 'open');
+  });
+});

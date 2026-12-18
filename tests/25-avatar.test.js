@@ -230,3 +230,70 @@ describe('@P1', () => {
     assert.equal(events.length, 1);
   });
 });
+
+describe('@P2', () => {
+  test('化身一次载一块能量块的电并放进建筑', () => {
+    const { dss, build, events, setAvatar } = background();
+    const a = dss.avatar;
+    dss.cfg.energyItem = 'energy_block';
+    dss.cfg.unpackYield = 900;
+    build.types.store = {
+      slots: 1,
+    };
+    build.types.cell = {
+      powerCap: 1000,
+    };
+    const inv = {
+      slots: 1,
+      items: [
+        {
+          id: 'energy_block',
+          n: 1,
+        },
+      ],
+    };
+    dss.grid.put('blk', 0, 0, 2, 1, st('store', { inv }));
+    dss.grid.put('blk', 3, 0, 1, 1, st('cell', { power: 400 }));
+    dss.grid.put('blk', 0, 2, 1, 1, st('cell', { power: 1000 }));
+    const A = { block: 'blk', x: 1, y: 0 };
+    const B = { block: 'blk', x: 3, y: 0 };
+    assert.deepEqual(plain(a.absorb(A)), { ok: false, reason: 'far' });
+    setAvatar({ block: 'blk', x: 2, y: 2, carry: 0 });
+    assert.deepEqual(plain(a.discharge(B)), { ok: false, reason: 'empty' });
+    assert.deepEqual(plain(a.absorb({ block: 'blk', x: 2, y: 2 })), { ok: false, reason: 'no_container' });
+    assert.deepEqual(plain(a.absorb(B)), { ok: false, reason: 'no_container' });
+    assert.deepEqual(events, []);
+    assert.deepEqual(plain(a.absorb(A)), { ok: true });
+    assert.equal(a.get().carry, dss.cfg.unpackYield);
+    assert.equal(a.get().carry, 900);
+    assert.equal(dss.item.count(inv, 'energy_block'), 0);
+    assert.deepEqual(events, [['avatarcharge', { action: 'absorb', block: 'blk', x: 0, y: 0, amount: 900 }]]);
+    assert.deepEqual(plain(a.absorb(A)), { ok: false, reason: 'full' });
+    assert.deepEqual(plain(a.discharge({ block: 'blk', x: 2, y: 2 })), { ok: false, reason: 'no_building' });
+    assert.deepEqual(plain(a.discharge({ block: 'blk', x: 0, y: 2 })), { ok: false, reason: 'no_room' });
+    assert.equal(a.get().carry, 900);
+    assert.deepEqual(plain(a.discharge(B)), { ok: true, amount: 600 });
+    assert.equal(a.get().carry, 300);
+    assert.deepEqual(events[1], ['avatarcharge', { action: 'discharge', block: 'blk', x: 3, y: 0, amount: 600 }]);
+    setAvatar({ block: 'stn', x: 0, y: 4, carry: 300 });
+    assert.deepEqual(plain(a.discharge(B)), { ok: false, reason: 'far' });
+    setAvatar({ block: 'blk', x: 2, y: 2, carry: 0 });
+    assert.deepEqual(plain(a.discharge(B)), { ok: false, reason: 'empty' });
+    assert.deepEqual(plain(a.absorb(A)), { ok: false, reason: 'no_energy' });
+    assert.equal(a.get().carry, 0);
+    assert.equal(events.length, 2);
+  });
+
+  test('化身所在区块被拆时瞬移到目标核心', () => {
+    const { dss, cores, events, setAvatar, logs } = background();
+    setAvatar({ block: 'blk', x: 2, y: 1, carry: 40 });
+    cores.stn = { block: 'stn', x: 0, y: 4 };
+    dss.emit('blockremove', { block: 'blk', to: 'stn', items: {}, freight: 0 });
+    assert.deepEqual(plain(dss.avatar.get()), { block: 'stn', x: 0, y: 4, carry: 40 });
+    assert.deepEqual(events, [['avatarmove', { block: 'stn', x: 0, y: 4, teleport: true }]]);
+    dss.emit('blockremove', { block: 'hid', to: 'stn', items: {}, freight: 0 });
+    assert.deepEqual(plain(dss.avatar.get()), { block: 'stn', x: 0, y: 4, carry: 40 });
+    assert.equal(events.length, 1);
+    assert.equal(logs.error.length, 0);
+  });
+});
