@@ -295,3 +295,22 @@ describe('@P0', () => {
     assert.equal(p.node('blk'), undefined);
   });
 });
+
+describe('@P1', () => {
+  test('揭示只做隐藏到可开的状态转换', () => {
+    const { dss, events } = background();
+    const p = dss.place;
+    assert.equal(p.reveal('hid'), true);
+    assert.equal(p.state('hid'), 'available');
+    assert.equal(p.node('hid').state, 'available');
+    assert.deepEqual(events, [['placestate', { id: 'hid', from: 'hidden', to: 'available' }]]);
+    assert.equal(p.reveal('hid'), false);
+    assert.equal(p.reveal('blk'), false);
+    assert.equal(p.node('blk'), undefined);
+    assert.equal(events.length, 1);
+    assert.equal(p.reveal('far'), true);
+    assert.equal(events.length, 2);
+    assert.throws(() => p.reveal('planet'), { name: 'TypeError' });
+    assert.throws(() => p.reveal('nope'), { name: 'TypeError' });
+  });
+});

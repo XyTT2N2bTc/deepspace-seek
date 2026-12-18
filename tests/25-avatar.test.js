@@ -166,3 +166,67 @@ describe('@P0', () => {
     assert.deepEqual(plain(dss.avatar.get()), { block: null, x: 0, y: 0, carry: 0 });
   });
 });
+
+describe('@P1', () => {
+  test('化身四方向走动并可选碰撞', () => {
+    const { dss, events, setAvatar } = background();
+    const a = dss.avatar;
+    assert.equal(dss.cfg.avatarCollide, false);
+    assert.equal(a.move(1, 0), false);
+    dss.grid.put('blk', 1, 0, 1, 1, st('relay'));
+    setAvatar({ block: 'blk', x: 0, y: 0, carry: 0 });
+    dss.cfg.avatarCollide = false;
+    assert.equal(a.move(1, 0), true);
+    assert.deepEqual(plain(a.get()), { block: 'blk', x: 1, y: 0, carry: 0 });
+    assert.deepEqual(events, [['avatarmove', { block: 'blk', x: 1, y: 0, teleport: false }]]);
+    dss.cfg.avatarCollide = true;
+    setAvatar({ block: 'blk', x: 0, y: 0, carry: 0 });
+    assert.equal(a.move(1, 0), false);
+    assert.equal(a.move(-1, 0), false);
+    assert.deepEqual(plain(a.get()), { block: 'blk', x: 0, y: 0, carry: 0 });
+    assert.equal(a.move(0, 1), true);
+    assert.deepEqual(plain(a.get()), { block: 'blk', x: 0, y: 1, carry: 0 });
+    assert.throws(() => a.move(1, 1), { name: 'RangeError' });
+    assert.throws(() => a.move(0, 0), { name: 'RangeError' });
+    assert.throws(() => a.move(2, 0), { name: 'RangeError' });
+    dss.cfg.avatarCollide = false;
+    assert.equal(a.teleport('stn', 0, 4), true);
+    assert.equal(a.move(0, 1), false);
+    assert.deepEqual(plain(a.get()), { block: 'stn', x: 0, y: 4, carry: 0 });
+    assert.equal(events.length, 3);
+  });
+
+  test('化身亲手维修免费且当场修好', () => {
+    const { dss, build, events, setAvatar } = background();
+    const a = dss.avatar;
+    build.types.mill = {
+      hp: 30,
+    };
+    build.types.core = {
+      hp: 0,
+    };
+    dss.grid.put('blk', 1, 0, 2, 2, st('mill'));
+    dss.grid.put('blk', 3, 0, 1, 1, st('core'));
+    dss.grid.put('blk', 0, 2, 1, 1, st('mill', { stop: { build: true } }));
+    dss.grid.put('blk', 2, 2, 1, 1, st('gone_t'));
+    setAvatar({ block: 'blk', x: 0, y: 0, carry: 0 });
+    assert.equal(typeof dss.compute, 'undefined');
+    assert.equal(typeof dss.drone, 'undefined');
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: true });
+    assert.equal(build.maintainCalls.length, 1);
+    assert.equal(build.maintainCalls[0].block, 'blk');
+    assert.equal(dss.grid.at('blk', build.maintainCalls[0].x, build.maintainCalls[0].y).x, 1);
+    assert.equal(dss.grid.at('blk', build.maintainCalls[0].x, build.maintainCalls[0].y).y, 0);
+    assert.deepEqual(events, [['avatarrepair', { block: 'blk', x: 1, y: 0 }]]);
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 3, y: 0 })), { ok: false, reason: 'no_wear' });
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 0, y: 2 })), { ok: false, reason: 'not_ready' });
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 2 })), { ok: false, reason: 'no_building' });
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 0, y: 0 })), { ok: false, reason: 'no_building' });
+    setAvatar({ block: 'stn', x: 0, y: 4, carry: 0 });
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: false, reason: 'far' });
+    setAvatar({ block: null, x: 0, y: 0, carry: 0 });
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: false, reason: 'far' });
+    assert.equal(build.maintainCalls.length, 1);
+    assert.equal(events.length, 1);
+  });
+});
