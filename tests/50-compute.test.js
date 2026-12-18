@@ -60,14 +60,15 @@ const PATHS = [
 ];
 
 /**
- * 断言 fn 抛出指定名字的错误且消息带 [dss.compute] 前缀（vm 上下文里的错误类与本上下文不同，按 name 判）。
+ * 断言 fn 抛出指定名字的错误，且消息以 [dss.compute] 加出错的函数名开头（§1 第 6 条消息前缀；§6 spend/plan 的参数校验；vm 上下文里的错误类与本上下文不同，按 name 判）。
  * @param {() => any} fn
  * @param {string} name 'RangeError' 或 'TypeError'
+ * @param {string} who 消息里报的函数名：'spend' 或 'plan'
  */
-function throwsNamed(fn, name) {
+function throwsNamed(fn, name, who) {
   assert.throws(fn, (err) => {
     assert.equal(err.name, name);
-    assert.ok(String(err.message).startsWith('[dss.compute] '), String(err.message));
+    assert.ok(String(err.message).startsWith('[dss.compute] ' + who + ' '), String(err.message));
     return true;
   });
 }
@@ -201,11 +202,21 @@ test('花 token 不够时挪用基础消耗直到用尽', () => {
   assert.equal(dss.compute.spend(1, 'build'), true);
   assert.equal(dss.compute.spent(), 10);
   assert.equal(dss.compute.spend(1, 'build'), false);
-  throwsNamed(() => dss.compute.spend(0, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(-1, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(Infinity, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(1), 'TypeError');
+  throwsNamed(() => dss.compute.spend(0, 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(-1, 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(Infinity, 'x'), 'RangeError', 'spend');
+  // 数量只收正有限数，非数也抛 RangeError 而不是当成够花或 0（§6 @param n；§1 第 6 条）
+  throwsNamed(() => dss.compute.spend('1', 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(1), 'TypeError', 'spend');
+  // 数量与用途都错时先报数量（§6 参数表先 n 后 reason）
+  throwsNamed(() => dss.compute.spend(0), 'RangeError', 'spend');
   assert.equal(dss.compute.spent(), 10);
+
+  // computespend 事件里的剩余是扣完之后的量（不恰好是 0 的情形；§6/§15 computespend 的 tokens、overdraft）
+  const part = setup(10, 3);
+  const partGot = record(part.dss, ['computespend']);
+  assert.equal(part.dss.compute.spend(3, 'build'), true);
+  assert.deepEqual(partGot, [['computespend', { n: 3, reason: 'build', tokens: 4, overdraft: 0 }]]);
 
   // 容量读不出数（建筑字段配错，汇总成 NaN）时拒绝，不得当成「够花」放行（§6：spent + n <= capacity() 时才扣）
   const broken = setup(NaN, 3);
@@ -229,13 +240,15 @@ test('预支下月算力且预支超过下月可用被拒', () => {
   assert.equal(got.length, 1);
   assert.equal(dss.compute.plan(2, 'job'), true);
   assert.equal(dss.compute.planned(), 7);
+  // computeplan 事件里的 planned 是记下之后的累计量，不是这一笔（§6/§15 computeplan）
+  assert.deepEqual(got[1], ['computeplan', { n: 2, reason: 'job', planned: 7, available: 7 }]);
   assert.equal(dss.compute.plan(1, 'job'), false);
   assert.equal(dss.compute.spend(5, 'build'), true);
   assert.equal(dss.compute.spent(), 7);
   assert.equal(dss.compute.planned(), 7);
-  throwsNamed(() => dss.compute.plan(0, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.plan(-1, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.plan(1), 'TypeError');
+  throwsNamed(() => dss.compute.plan(0, 'x'), 'RangeError', 'plan');
+  throwsNamed(() => dss.compute.plan(-1, 'x'), 'RangeError', 'plan');
+  throwsNamed(() => dss.compute.plan(1), 'TypeError', 'plan');
   assert.equal(dss.compute.planned(), 7);
 
   const zero = setup(3, 3);
@@ -293,6 +306,13 @@ test('月初先发透支事件再把预支转为本月已花', () => {
   assert.deepEqual(seen[1], { payload: { amount: 5, day: 120 }, spent: 7, planned: 0 });
   assert.equal(dss.compute.spent(), 0);
   assert.equal(logs.error.length, 0);
+
+  // 月结做不成（建筑模块没载入，读不到容量）时不得装作结过：钩子不吞错，由 emit 记一条错误（§1 第 6 条第三档），两根条原样不动；保留判断「未载 D 时 capacity/base 抛 TypeError」经独立审查接受（review-b §6 第 4 条）
+  const lone = load(['00-core', '10-time', '50-compute']);
+  lone.dss.save.get('compute').load({ spent: 1, planned: 2 });
+  lone.dss.emit('month', { day: 30, year: 2401, month: 2 });
+  assert.equal(lone.logs.error.length, 1);
+  assert.deepEqual(plain(lone.dss.save.get('compute').save()), { spent: 1, planned: 2 });
 });
 
 test('算力存档存本月已花与下月已预支', () => {

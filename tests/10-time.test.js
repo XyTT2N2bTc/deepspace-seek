@@ -139,6 +139,11 @@ test('历法从第 0 天推算年月日并格式化', () => {
   assert.equal(dss.time.format(0), '0007.01.01');
   throwsNamed(() => dss.time.date(-1), 'RangeError');
   throwsNamed(() => dss.time.date(1.5), 'RangeError');
+  // 一月几天、一年几月取自 cfg，后人改了即生效（§14：daysPerMonth、monthsPerYear 是可调的全局规则键；B.feature 历法场景）
+  dss.cfg.daysPerMonth = 10;
+  dss.cfg.monthsPerYear = 4;
+  assert.deepEqual(plain(dss.time.date(39)), { year: 7, month: 4, day: 10 });
+  assert.deepEqual(plain(dss.time.date(45)), { year: 8, month: 1, day: 6 });
 });
 
 test('推进一天按日月年顺序发事件', () => {
@@ -193,6 +198,37 @@ test('update 按毫秒累加并受单帧上限约束', () => {
   throwsNamed(() => dss.time.update(-1), 'RangeError');
   throwsNamed(() => dss.time.update(Infinity), 'RangeError');
   throwsNamed(() => dss.time.update(NaN), 'RangeError');
+  // 非数不是毫秒数，按参数域抛 RangeError（§5.2 dtMs 非负有限数；§1 第 6 条）
+  throwsNamed(() => dss.time.update('1000'), 'RangeError');
+  assert.equal(dss.time.day, 6);
+
+  // 达到上限时零头「截到不足一天」而不是清零（§5.2）：10500 毫秒推 3 天后还留着 500，再给 500 就满一天
+  assert.equal(dss.time.update(10500), 3);
+  assert.equal(dss.time.update(500), 1);
+  // 单帧上限取自 cfg，后人改了即生效（§14 maxDaysPerFrame）
+  dss.cfg.maxDaysPerFrame = 2;
+  assert.equal(dss.time.update(10000), 2);
+  assert.equal(dss.time.day, 12);
+
+  // 每推进一天后重读暂停位：day 事件的处理函数里暂停，当帧就停，不把攒够的天数一口气推完（§5.2「paused 时直接返回 0」与 update JSDoc「当帧生效」）
+  const mid = loadTime();
+  mid.dss.cfg.msPerDay = [1000];
+  mid.dss.time.unlock('pause');
+  mid.dss.on('day', () => {
+    mid.dss.time.setPaused(true);
+  });
+  assert.equal(mid.dss.time.update(3000), 1);
+  assert.equal(mid.dss.time.day, 1);
+
+  // 当前速度档在 cfg.msPerDay 里没有正毫秒数（配错）：抛 Error 而不是悄悄不走或乱走；经 tick 触发时由 emit 记一条错误、时间不动（§5.2 单帧推进、§1 第 6 条第三档；保留判断「非法 cfg 抛 Error」经独立审查接受，review-b §6 第 4 条）
+  for (const table of [[], [0], [-5], ['x']]) {
+    const bad = loadTime();
+    bad.dss.cfg.msPerDay = table;
+    throwsNamed(() => bad.dss.time.update(1000), 'Error');
+    bad.dss.emit('tick', { dt: 1000 });
+    assert.equal(bad.dss.time.day, 0, JSON.stringify(table));
+    assert.equal(bad.logs.error.length, 1, JSON.stringify(table));
+  }
 });
 
 test('默认锁速且只有解锁后才能调速与暂停', () => {
@@ -207,6 +243,10 @@ test('默认锁速且只有解锁后才能调速与暂停', () => {
   assert.equal(dss.time.setPaused(true), false);
   assert.equal(dss.time.paused, false);
   assert.equal(got.length, 0);
+  // 置 false 恒允许（§5.3），哪怕暂停还没解锁
+  assert.equal(dss.time.setPaused(false), true);
+  assert.deepEqual(got, [['speed', { speed: 0, paused: false }]]);
+  got.length = 0;
   dss.time.unlock(1);
   dss.time.unlock('pause');
   assert.equal(dss.time.isUnlocked(1), true);
@@ -228,6 +268,21 @@ test('默认锁速且只有解锁后才能调速与暂停', () => {
   assert.equal(dss.time.update(1), 1);
   throwsNamed(() => dss.time.unlock(5), 'RangeError');
   throwsNamed(() => dss.time.unlock(-1), 'RangeError');
+  // 参数类型错是调用方编程错误（§1 第 6 条）：抛 TypeError，不当成「没解锁」悄悄返回（§5.3 unlock/setPaused 的参数域）
+  throwsNamed(() => dss.time.unlock('fast'), 'TypeError');
+  throwsNamed(() => dss.time.setPaused(1), 'TypeError');
+  throwsNamed(() => dss.time.setPaused(undefined), 'TypeError');
+  assert.equal(dss.time.paused, false);
+  // 'pause' 已解锁也不是速度档：setSpeed 拒绝、不改速度（§5.3 setSpeed(i) 只收速度档下标）
+  assert.equal(dss.time.setSpeed('pause'), false);
+  assert.equal(dss.time.speed, 1);
+  // speed 事件报的是切到的那一档（§15 speed payload）
+  got.length = 0;
+  assert.equal(dss.time.setSpeed(0), true);
+  assert.deepEqual(got, [['speed', { speed: 0, paused: false }]]);
+  // 重复解锁无操作：已解锁表里不出现重复项（§5.3 unlock/isUnlocked 幂等）
+  dss.time.unlock(1);
+  assert.deepEqual(plain(dss.time.saveState().unlocked), [0, 1]);
 });
 
 test('tick 事件驱动时间推进', () => {
@@ -236,6 +291,10 @@ test('tick 事件驱动时间推进', () => {
   dss.emit('tick', { dt: 1000 });
   assert.equal(dss.time.day, 1);
   assert.equal(logs.error.length, 0);
+  // tick 没带合用的 dt：update 的 RangeError 不被钩子吞掉，由 emit 记一条错误（§1 第 6 条第三档），时间不动
+  dss.emit('tick', {});
+  assert.equal(dss.time.day, 1);
+  assert.equal(logs.error.length, 1);
 });
 
 test('时间存档往返并在新开局归零', () => {
@@ -249,7 +308,7 @@ test('时间存档往返并在新开局归零', () => {
   const saved = plain(a.dss.save.get('time').save());
   assert.deepEqual(saved, { day: 45, speed: 1, paused: true, unlocked: [0, 1], pause: true });
 
-  // 新上下文与存档时同配置（两个速度档）；配置缩短后的读档见下一个测试
+  // 新上下文与存档时同配置（两个速度档）；配置缩短后的读档见下一个测试（独立审查 F2：旧测试用缺省 cfg 读旧档，把未校正行为钉死）
   const b = loadTime();
   b.dss.cfg.msPerDay = [30000, 10000];
   const provider = b.dss.save.get('time');
@@ -264,8 +323,8 @@ test('时间存档往返并在新开局归零', () => {
   // 合用的存档读入不告警、不发事件
   assert.equal(b.logs.warn.length, 0);
   assert.equal(got.length, 0);
-  // 读档得到的是拷贝：改存档对象不影响运行期
-  saved.unlocked.length = 0;
+  // 存出去的是拷贝：改存档对象不影响运行期（§3 提供者 save 返回 JSON 可序列化快照；变异 T32）
+  provider.save().unlocked.length = 0;
   assert.equal(b.dss.time.isUnlocked(1), true);
 
   b.dss.cfg.msPerDay = [1000];
@@ -321,6 +380,9 @@ test('读时间存档时按当前 cfg 校正且缺字段或畸形存档不抛', 
   const word = readSave({ day: 1, speed: 'pause', paused: false, unlocked: [0, 1], pause: true }, three);
   assert.deepEqual(word.state, { day: 1, speed: 1, paused: false, unlocked: [0, 1], pause: true });
   assert.deepEqual(word.keys, ['time:load:speed']);
+  // 同一份再读一遍（此时暂停已是解锁状态）结果不变（独立审查 F1/F3；协调者派工备注 7）
+  word.dss.save.get('time').load({ day: 1, speed: 'pause', paused: false, unlocked: [0, 1], pause: true });
+  assert.equal(word.dss.time.speed, 1);
   // 没写速度回落缺省档，不是最高档
   const noSpeed = readSave({ day: 1, paused: false, unlocked: [0, 2], pause: false }, three);
   assert.deepEqual(noSpeed.state, { day: 1, speed: 0, paused: false, unlocked: [0, 2], pause: false });
