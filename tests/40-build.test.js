@@ -1,12 +1,17 @@
 // [模块职责] 块 D 建筑 js/40-build.js 的单测，并导出替身世界 world() 供 tests/45-wormhole.test.js 共用（替身只此一份）。
 // [对照] 每个 test 名＝验收场景标题（规划者的 D.feature），档位见 scenario 的第一个参数。
 // [替身] 载入真实的 00-core、30-item、40-build、45-wormhole；dss.grid、dss.place、dss.floor、dss.layer、dss.compute、dss.time、dss.task、dss.drone 用替身。
+// [单一入口] 文末另有一个结构测试「块 D 单一入口邻接表与源码一致」：邻接表 SINGLE_ENTRY 逐行写明本块每个语义的唯一入口与全部调用方，
+//   扫描 js/30-item.js、js/40-build.js、js/45-wormhole.js 的源文本核对；表与源码不一致即红。
 // [覆盖与扩展点] 测试同受 0 删除约束：行为改了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废。
+//   后人在本块三个文件里给某个入口加了调用方：在本文件末尾追加一行 SINGLE_ENTRY.find((r) => r.entry === '入口').callers.push('新调用方');
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load, plain } = require('./_harness.js');
+const { load, plain, ROOT } = require('./_harness.js');
 
 /** 记录的事件名（块 D 发出的全部事件）。 */
 const EVENTS = [
@@ -96,7 +101,7 @@ function world() {
     });
   }
 
-  // —— 地点替身：登记表 get/has/list、状态、标签、open/close/reveal、node ——
+  // —— 地点替身：登记表 get/list、状态、标签、open/close、node（只留块 D 产品代码与本块测试用到的成员）——
   fx.addPlace = function (id, def) {
     fx.places[id] = { state: 'hidden', ...def };
   };
@@ -109,7 +114,6 @@ function world() {
   };
   dss.place = {
     get: (id) => fx.places[id],
-    has: (id) => Object.prototype.hasOwnProperty.call(fx.places, id),
     list: (filter) => {
       const f = filter || {};
       return Object.keys(fx.places).filter((id) => {
@@ -143,14 +147,6 @@ function world() {
       }
       fx.state[id] = 'available';
       delete fx.cells[id];
-      return true;
-    },
-    reveal: (id) => {
-      if (dss.place.state(id) !== 'hidden') {
-        return false;
-      }
-      fx.touched.add(id);
-      fx.state[id] = 'available';
       return true;
     },
   };
@@ -195,10 +191,6 @@ function world() {
     return true;
   };
   dss.grid = {
-    size: (block) => {
-      needBlock(block);
-      return { ...sizeOf(block) };
-    },
     get: (block, x, y, layer) => {
       needBlock(block);
       if (!inside(block, x, y)) {
@@ -1337,7 +1329,289 @@ function scenarios() {
   });
 }
 
+/** 本块产品文件（单一入口邻接表的扫描范围）。 */
+const DOMAIN_FILES = ['js/30-item.js', 'js/40-build.js', 'js/45-wormhole.js'];
+
+/** 调用方一栏里代表「函数体之外的载入期代码」的写法。 */
+const LOAD_TIME = '(载入期)';
+
+/**
+ * 单一入口邻接表：一行一个语义。
+ *  - entry：这个语义的唯一入口（稳定符号）；
+ *  - callers：本块三个产品文件里调用 entry 的全部函数（边），多一个少一个都红；
+ *  - raw：这个语义的内联写法（绕过入口的第二条路径）；files 是它的扫描范围，only 是允许出现它的函数（入口自身的实现）；
+ *    raw 为 null 表示内联写法由别处的门禁判（见 note）；
+ *  - bad：一行会被 raw 判红的反例（自检用）。
+ * @type {Array<{ semantic: string, entry: string, callers: string[], raw: RegExp | null, files: string[], only: string[], bad: string, note?: string }>}
+ */
+const SINGLE_ENTRY = [
+  {
+    semantic: '读建筑定义字段',
+    entry: 'dss.build.field',
+    callers: [
+      'dss.build.buildDays', 'dss.build.charge', 'dss.build.finish', 'dss.build.finishUpgrade', 'dss.build.fit', 'dss.build.list',
+      'dss.build.maintain', 'dss.build.move', 'dss.build.place', 'dss.build.prepay', 'dss.build.refund', 'dss.build.remove', 'dss.build.scan',
+      'dss.build.wear', 'dss.build.wearAll', 'dss.build.yieldCells', 'dss.build.yieldCount', 'dss.build.yieldOut', 'dss.wormhole.isCoreType',
+    ],
+    raw: null,
+    files: [],
+    only: [],
+    bad: '',
+    note: '内联写法由 tests/00-core.test.js「源文件读建筑字段只经 dss.build.field」判',
+  },
+  {
+    semantic: '需求单规范化（值为 undefined 的键当作没有、件数须为非负整数）',
+    entry: 'dss.item.demand',
+    callers: ['dss.build.place', 'dss.build.prepay', 'dss.build.refund', 'dss.build.yieldOut', 'dss.item.addMany', 'dss.item.has', 'dss.item.take', 'dss.wormhole.send'],
+    raw: /dss\.item\.checkCount\(/,
+    files: DOMAIN_FILES,
+    only: ['dss.item.add', 'dss.item.demand', 'dss.item.remove'],
+    bad: '  dss.item.checkCount(list[id], id);',
+  },
+  {
+    semantic: '几份物品清单按物品相加',
+    entry: 'dss.item.sum',
+    callers: ['dss.build.refund', 'dss.build.removeBlock', 'dss.build.yieldOut'],
+    raw: /\(\w+\[id\] \|\| 0\) \+ \w+(?:\.\w+)*\[id\]/,
+    files: DOMAIN_FILES,
+    only: ['dss.item.sum'],
+    bad: '  pool[id] = (pool[id] || 0) + p.returned[id];',
+  },
+  {
+    semantic: '物品堆叠上限（未登记的按 stackMax 并告警一次）',
+    entry: 'dss.item.stackOf',
+    callers: ['dss.build.onLoad', 'dss.build.removeBlock', 'dss.item.add', 'dss.item.space'],
+    raw: /\.stack\b|dss\.cfg\.stackMax(?!\s*=[^=])/,
+    files: DOMAIN_FILES,
+    only: ['dss.item.register', 'dss.item.stackOf'],
+    bad: '  const max = dss.item.get(id) ? dss.item.get(id).stack : dss.cfg.stackMax;',
+  },
+  {
+    semantic: '建筑能不能落在某格（几何与地块特征）',
+    entry: 'dss.build.fit',
+    callers: ['dss.build.move', 'dss.build.place'],
+    raw: /dss\.grid\.canPlace\(|dss\.layer\.match\(/,
+    files: DOMAIN_FILES,
+    only: ['dss.build.fit'],
+    bad: '  if (!dss.grid.canPlace(block, x, y, w, h, { layer })) {',
+  },
+  {
+    semantic: '建筑的量（磨损量、电量）须为非负整数',
+    entry: 'dss.build.checkAmount',
+    callers: ['dss.build.charge', 'dss.build.drain', 'dss.build.wear'],
+    raw: /Number\.isInteger\(/,
+    files: ['js/40-build.js'],
+    only: ['dss.build.checkAddr', 'dss.build.checkAmount', 'dss.build.checkDef'],
+    bad: '  if (!Number.isInteger(amount) || amount < 0) {',
+  },
+  {
+    semantic: '是不是工地（停工原因里有 build）',
+    entry: 'dss.build.isBuilt',
+    callers: ['dss.build.finish', 'dss.build.finishUpgrade', 'dss.build.wearAll'],
+    raw: /\.stop\.build\b/,
+    files: DOMAIN_FILES,
+    only: ['dss.build.isBuilt'],
+    bad: '  if (g.obj.stop.build !== true) {',
+  },
+  {
+    semantic: '设或清停工原因',
+    entry: 'dss.build.setStop',
+    callers: ['dss.build.finish', 'dss.build.finishUpgrade', 'dss.build.maintain', 'dss.build.wear'],
+    raw: /\.stop\[|delete [\w.]+\.stop\b/,
+    files: DOMAIN_FILES,
+    only: ['dss.build.setStop'],
+    bad: '  g.obj.stop[reason] = true;',
+  },
+  {
+    semantic: '拆一座建筑该返还的东西（容器内容加造价，作业不退）',
+    entry: 'dss.build.refund',
+    callers: ['dss.build.remove', 'dss.build.removeBlock'],
+    raw: /dss\.item\.contents\(/,
+    files: ['js/40-build.js'],
+    only: ['dss.build.onLoad', 'dss.build.refund'],
+    bad: '  const back = dss.item.contents(g.obj.inv);',
+  },
+  {
+    semantic: '生效定义的写入（从初始副本重算）',
+    entry: 'dss.build.recompute',
+    callers: [LOAD_TIME, 'dss.build.onLoad', 'dss.build.register'],
+    raw: /dss\.build\.defs\[/,
+    files: DOMAIN_FILES,
+    only: ['dss.build.def', 'dss.build.recompute'],
+    bad: '  dss.build.defs[id] = dss.build.clone(def);',
+  },
+  {
+    semantic: '建筑类型是不是虫洞核心（虫洞文件内）',
+    entry: 'dss.wormhole.isCoreType',
+    callers: ['dss.wormhole.coresIn', 'dss.wormhole.isCore'],
+    raw: /'core'\)/,
+    files: ['js/45-wormhole.js'],
+    only: ['dss.wormhole.isCoreType'],
+    bad: '  return dss.build.field(g.type, \'core\') === true;',
+  },
+  {
+    semantic: '枚举虫洞核心',
+    entry: 'dss.wormhole.coresIn',
+    callers: ['dss.wormhole.coreOf', 'dss.wormhole.cores'],
+    raw: /dss\.build\.list\(/,
+    files: ['js/45-wormhole.js'],
+    only: ['dss.wormhole.coresIn'],
+    bad: '  for (const e of dss.build.list({ block })) {',
+  },
+  {
+    semantic: '从别的容器扣物品（虫洞运输唯一入口）',
+    entry: 'dss.wormhole.send',
+    callers: ['dss.build.place', 'dss.build.prepay', 'dss.build.removeBlock'],
+    raw: /dss\.item\.(?:take|remove)\(/,
+    files: ['js/40-build.js', 'js/45-wormhole.js'],
+    only: ['dss.wormhole.send'],
+    bad: '  dss.item.take(dss.build.container(o.from), cost);',
+  },
+  {
+    semantic: '跨区块运费',
+    entry: 'dss.wormhole.freight',
+    callers: ['dss.build.removeBlock', 'dss.wormhole.send'],
+    raw: /dss\.cfg\.freight(?:Base|PerHop)(?!\s*=[^=])/,
+    files: DOMAIN_FILES,
+    only: ['dss.wormhole.freight'],
+    bad: '  const fee = dss.cfg.freightBase + dss.cfg.freightPerHop;',
+  },
+];
+
+/**
+ * 去掉一行的行尾 // 注释（引号内的不算）；整行注释（//、JSDoc 的开头与星号行）返回空串。
+ * @param {string} line
+ * @returns {string}
+ */
+function codeOf(line) {
+  const t = line.trim();
+  if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) {
+    return '';
+  }
+  let quote = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+      } else if (ch === quote) {
+        quote = '';
+      }
+    } else if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+    } else if (ch === '/' && line[i + 1] === '/') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+/**
+ * 把源文本切成「所属函数 → 代码行」：顶层 dss.a.b = function 起到行首 }; 止算该函数，其余算载入期。
+ * @param {string} text
+ * @returns {Array<{ owner: string, line: number, code: string }>}
+ */
+function ownedLines(text) {
+  const out = [];
+  let owner = LOAD_TIME;
+  text.split('\n').forEach((raw, i) => {
+    const head = raw.match(/^(dss(?:\.[A-Za-z_$][\w$]*)+)\s*=\s*function\b/);
+    if (head) {
+      owner = head[1];
+    }
+    const code = codeOf(raw);
+    if (code.trim() !== '') {
+      out.push({ owner, line: i + 1, code });
+    }
+    if (owner !== LOAD_TIME && raw.startsWith('};')) {
+      owner = LOAD_TIME;
+    }
+  });
+  return out;
+}
+
+/**
+ * 拿邻接表核对源码。
+ * @param {Record<string, string>} texts 文件名 → 源文本（须含 DOMAIN_FILES 全部）
+ * @param {typeof SINGLE_ENTRY} table
+ * @returns {string[]} 问题列表，空＝表与源码一致
+ */
+function checkSingleEntry(texts, table) {
+  const bad = [];
+  /** @type {Record<string, Array<{ owner: string, line: number, code: string }>>} */
+  const owned = {};
+  for (const file of DOMAIN_FILES) {
+    owned[file] = ownedLines(texts[file]);
+  }
+  const all = DOMAIN_FILES.flatMap((file) => owned[file]);
+  for (const row of table) {
+    if (!all.some((l) => l.owner === row.entry)) {
+      bad.push(row.entry + ' 表里有、源码里没有这个入口');
+      continue;
+    }
+    const call = new RegExp(row.entry.replace(/[.$]/g, '\\$&') + '(?:\\.call)?\\(');
+    const actual = Array.from(new Set(all.filter((l) => call.test(l.code)).map((l) => l.owner))).sort();
+    const declared = row.callers.slice().sort();
+    for (const c of actual.filter((x) => !declared.includes(x))) {
+      bad.push(row.entry + ' 源码里有、表里没有的调用方：' + c);
+    }
+    for (const c of declared.filter((x) => !actual.includes(x))) {
+      bad.push(row.entry + ' 表里有、源码里没有的调用方：' + c);
+    }
+    if (row.raw === null) {
+      continue;
+    }
+    const raw = row.raw;
+    let inside = 0;
+    for (const file of row.files) {
+      for (const l of owned[file]) {
+        if (raw.test(l.code)) {
+          if (row.only.includes(l.owner)) {
+            inside += 1;
+          } else {
+            bad.push(file + ':' + l.line + ' 绕过唯一入口 ' + row.entry + '（' + row.semantic + '），出现在 ' + l.owner);
+          }
+        }
+      }
+    }
+    if (inside === 0) {
+      bad.push(row.entry + ' 的内联写法在入口自身里也找不到，判据已失效：' + String(raw));
+    }
+  }
+  return bad;
+}
+
+/** 登记结构测试：邻接表与源码一致，且每一行判据都能判红（自检）。 */
+function singleEntry() {
+  test('块 D 单一入口邻接表与源码一致', () => {
+    /** @type {Record<string, string>} */
+    const texts = {};
+    for (const file of DOMAIN_FILES) {
+      texts[file] = fs.readFileSync(path.join(ROOT, file), 'utf8');
+    }
+    assert.deepEqual(checkSingleEntry(texts, SINGLE_ENTRY), []);
+    // 自检：每一行的判据都得能判红，否则这张表只是摆设
+    for (const row of SINGLE_ENTRY) {
+      const file = row.files[0] || 'js/40-build.js';
+      // 多一条绕过入口的内联写法 → 红
+      if (row.raw !== null) {
+        const inline = { ...texts, [file]: texts[file] + 'dss.build.zzBypass = function () {\n' + row.bad + '\n};\n' };
+        assert.ok(checkSingleEntry(inline, [row]).some((p) => p.includes('绕过唯一入口 ' + row.entry + '（') && p.includes('dss.build.zzBypass')), '内联反例未被报出：' + row.semantic);
+      }
+      // 源码多一个表里没有的调用方 → 红
+      const extra = { ...texts, [file]: texts[file] + 'dss.build.zzCaller = function () {\n  return ' + row.entry + '();\n};\n' };
+      assert.ok(checkSingleEntry(extra, [row]).includes(row.entry + ' 源码里有、表里没有的调用方：dss.build.zzCaller'), '多出的调用方未被报出：' + row.entry);
+      // 表里多一个源码没有的调用方 → 红
+      const stale = { ...row, callers: [...row.callers, 'dss.build.zzGone'] };
+      assert.ok(checkSingleEntry(texts, [stale]).includes(row.entry + ' 表里有、源码里没有的调用方：dss.build.zzGone'), '过期的调用方未被报出：' + row.entry);
+      // 表里的入口在源码里不存在 → 红
+      assert.deepEqual(checkSingleEntry(texts, [{ ...row, entry: row.entry + 'Gone' }]), [row.entry + 'Gone 表里有、源码里没有这个入口'], '不存在的入口未被报出：' + row.entry);
+    }
+  });
+}
+
 // tests/45-wormhole.test.js 载入本文件只为取 world() 时先置 globalThis.dssFixtureOnly，此时不登记上面的场景（否则会在它的进程里重跑一遍）。
 if (!globalThis.dssFixtureOnly) {
   scenarios();
+  singleEntry();
 }
