@@ -1,0 +1,657 @@
+// @ts-check
+// [模块职责] 块 D 建筑，加载序号 7：建筑登记（框架模板、抄录、生效定义、字段唯一入口与零值表）、实例查询、放置、工地、拆除与停工原因。
+// [公开接口]
+//   登记 [P0]：dss.build.registry（登记表，存初始副本）、cats（七类）、register(id, def)、extend(baseId, id, fields)、set(id, 点路径, 值)、
+//             def(id)、known(id)、ids()、field(id, 点路径)（读字段的唯一入口）、zero（零值表）、recompute(id?)、source(id)、checkDef(id, def)、clone(v)
+//   框架内容 [P0]：建筑模板 building_template、标签 no_remove_block
+//   实例 [P0]：checkAddr(addr)、entry(block, x, y, obj)、get(addr)、list(filter)、container(addr)、isWorking(addr)、isBuilt(addr)
+//   放置与拆除 [P0]：place(block, type, x, y, opts)、distanceFactor(block, x, y)、buildDays(block, type, x, y)、finish(addr)、
+//             refund(addr)、remove(addr, opts)、setStop(addr, reason, on)、onLoad()
+//   cfg 键：buildFactorTiles
+//   事件（发出）：build、buildready、unbuild（via 'single'）、buildstop；（处理）load
+// [覆盖与扩展点] 后人怎么扩展本文件：
+//   - 加建筑：在后加载的新文件里从模板或已有建筑抄一份，一个字段一行、带尾逗号，嵌套对象逐行展开：
+//       dss.build.extend('building_template', 'my_house', {
+//         cat: 'decor',
+//         cost: {
+//           metal: 2,
+//         },
+//       });
+//   - 改一个数：dss.build.set('my_house', 'cost.metal', 3);（只在载入期可用；先 set 模板、后 extend 的才带上新值，已抄出的要分别 set）
+//   - 去掉一个字段：set 回零值，或把那一行用斜杠星号与星号斜杠包起；没写的字段一律按零值读（数 0、布尔 false、列表 []、对象 {}、字符串 ''）。
+//   - 加一个非数字段：加一行 dss.build.zero.<键> = <零值>; 模板与旧建筑都不用动；读它用 dss.build.field(type, '<键>')。
+//   - 读建筑定义字段只许经 dss.build.field（A 的门禁逐行扫描）；本文件里行尾带「dss:def-raw」记号的行是仅有的例外（def、field、recompute、entry 的实现）。
+//   - 做修正栈（科技、加成）：包裹 dss.build.recompute，从初始副本重算生效定义（同字段百分比相加、整数、只取整一次，不改 w、h）。
+//   - 改行为：重赋值或包裹 dss.build.<函数>（内部互调已全部经 dss 查找，覆盖即生效），例：
+//       dss.build.distanceFactor = function (block, x, y) { return 1; };
+//   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
+//   - 登记行被注释掉的建筑类型：存档里的实例原地保留、转为空闲（不工作、不磨损），可拆（只返还容器内容），读档时告警一次。
+// [本棒未写的档] P1、P2 尚未写（本文件按 P0 → P1 → P2 分档追加）。
+// 三份数据：初始副本（dss.build.registry，只由载入期的 register、extend、set 写）→ 生效定义（dss.build.defs，预先算好，读取 O(1)）；抄录来源（dss.build.sources）。
+// 建筑实例只存状态（type、hp、power、stop、inv、job），存在区块 building 层的左上角格里；定义永远从登记读。
+// 运行期依赖：dss.grid、dss.place、dss.layer（地点与网格）、dss.item、dss.wormhole、dss.compute.spend、dss.time.day、dss.task.add、dss.drone.work/cargo/workNeed/cargoNeed。
+// 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame，也不碰 dss.task 与 dss.drone。
+
+globalThis.dss = globalThis.dss || {};
+dss.build = dss.build || {};
+
+dss.cfg.buildFactorTiles = 64; // 离虫洞核心每远这么多格，工期与计时作业多一倍〔暂定〕
+
+/** 建筑七类。 */
+dss.build.cats = [
+  'production',
+  'processing',
+  'logistics',
+  'compute',
+  'decor',
+  'research',
+  'transport',
+];
+
+/** 建筑登记表本体：存初始副本；set 之后经 onSet 重算生效定义。 */
+dss.build.registry = dss.build.registry || dss.registry('build', {}, { onSet: (id) => dss.build.recompute(id) });
+
+/** @type {Record<string, any>} 生效定义：类型 ID → 预先算好的定义（只由 recompute 写）。 */
+dss.build.defs = dss.build.defs || Object.create(null);
+
+/** @type {Record<string, { from: string | null, fields: string[] }>} 抄录来源：类型 ID → 从哪抄的、覆盖了哪些字段。 */
+dss.build.sources = dss.build.sources || Object.create(null);
+
+/**
+ * 深拷贝一个纯 JSON 值（JSON 往返）。
+ * @param {any} v
+ * @returns {any}
+ */
+dss.build.clone = function (v) {
+  return v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+};
+
+/**
+ * 校验建筑定义（只校验写了的键，不合 throw TypeError）：cat 为七类之一；w、h 为正整数；yieldTag 为字符串；
+ * upgrade 为 null 或升级定义（days 正整数、to 为 null 或类型 ID、tokens 写了须为非负整数、cost 写了须为对象）。
+ * @param {string} id 报错时带上
+ * @param {any} def
+ * @returns {void}
+ */
+dss.build.checkDef = function (id, def) {
+  const bad = (msg) => {
+    throw new TypeError('[dss.build] ' + msg + '：' + String(id));
+  };
+  if (def === null || typeof def !== 'object' || Array.isArray(def)) {
+    bad('定义须为对象');
+  }
+  if (def.cat !== undefined && !dss.build.cats.includes(def.cat)) {
+    bad('cat 须为七类之一');
+  }
+  for (const k of ['w', 'h']) {
+    if (def[k] !== undefined && (!Number.isInteger(def[k]) || def[k] < 1)) {
+      bad(k + ' 须为正整数');
+    }
+  }
+  if (def.yieldTag !== undefined && typeof def.yieldTag !== 'string') {
+    bad('yieldTag 须为字符串');
+  }
+  const u = def.upgrade;
+  if (u !== undefined && u !== null) {
+    if (typeof u !== 'object' || Array.isArray(u)) {
+      bad('upgrade 须为 null 或升级定义');
+    }
+    if (!Number.isInteger(u.days) || u.days < 1) {
+      bad('upgrade.days 须为正整数');
+    }
+    if (u.to !== null && typeof u.to !== 'string') {
+      bad('upgrade.to 须写明：null 或建筑类型 ID');
+    }
+    if (u.tokens !== undefined && (!Number.isInteger(u.tokens) || u.tokens < 0)) {
+      bad('upgrade.tokens 须为非负整数');
+    }
+    if (u.cost !== undefined && (u.cost === null || typeof u.cost !== 'object' || Array.isArray(u.cost))) {
+      bad('upgrade.cost 须为对象');
+    }
+  }
+};
+
+/**
+ * 登记建筑或模板：原样登记，不合并任何缺省；没写的字段经 dss.build.field 按零值读。
+ * 登记后重算它的生效定义，抄录来源记 { from: null, fields: 定义里写了的键 }。同 ID 再登记＝覆盖（告警一次）。
+ * @param {string} id snake_case
+ * @param {Record<string, any>} def 字段见下方 building_template 与零值表；校验见 checkDef（不合 throw TypeError）；允许任意附加字段
+ * @returns {any} 存入的初始副本（带 id）
+ */
+dss.build.register = function (id, def) {
+  dss.build.checkDef(id, def);
+  const stored = dss.build.registry.register(id, def);
+  dss.build.sources[id] = { from: null, fields: Object.keys(def).filter((k) => def[k] !== undefined) };
+  dss.build.recompute(id);
+  return stored;
+};
+
+/**
+ * 从模板或已有建筑抄录一份再登记：深拷贝 baseId 的初始副本，template 不继承（只在 fields.template 为 true 时为真），
+ * 再把 fields 的每个键深拷贝覆盖上去（嵌套对象整块替换，不合并；值为 undefined 的键跳过）。
+ * 登记时抄一份，之后与来源互不影响。抄录来源记 { from: baseId, fields: fields 里写了的键（书写顺序） }。
+ * @param {string} baseId 未登记 throw Error
+ * @param {string} id
+ * @param {Record<string, any>} fields 非对象 throw TypeError
+ * @returns {any} 存入的初始副本（带 id）
+ */
+dss.build.extend = function (baseId, id, fields) {
+  const base = dss.build.registry.get(baseId);
+  if (!base) {
+    throw new Error('[dss.build] extend 的来源未登记：' + String(baseId));
+  }
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new TypeError('[dss.build] extend 的覆盖字段须为对象：' + String(id));
+  }
+  const copy = dss.build.clone(base);
+  delete copy.id;
+  copy.template = fields.template === true;
+  const keys = Object.keys(fields).filter((k) => fields[k] !== undefined);
+  for (const k of keys) {
+    copy[k] = dss.build.clone(fields[k]);
+  }
+  const stored = dss.build.register.call(dss.build, id, copy);
+  dss.build.sources[id] = { from: baseId, fields: keys };
+  return stored;
+};
+
+/**
+ * 改初始副本的一个键并重算生效定义（只在载入期用，一行改一个键；dss.booted 为真时 throw Error）。
+ * @param {string} id 未登记 throw Error
+ * @param {string} path 点路径，如 'hp'、'cost.metal'；定义里没有的键告警后照写
+ * @param {any} value 原样写入（对象、数组整块替换）
+ * @returns {void}
+ */
+dss.build.set = function (id, path, value) {
+  dss.build.registry.set(id, path, value);
+};
+
+/**
+ * 整份生效定义，O(1)，只读。只用于整份查看或测试；产品代码读单个字段一律经 dss.build.field。
+ * @param {string} id
+ * @returns {any} 未登记返回 undefined
+ */
+dss.build.def = function (id) {
+  return dss.build.defs[id]; // dss:def-raw
+};
+
+/**
+ * @param {string} id
+ * @returns {boolean} 建筑类型是否已登记
+ */
+dss.build.known = function (id) {
+  return dss.build.registry.has(id);
+};
+
+/**
+ * @returns {string[]} 按首次登记顺序的建筑类型 ID（含模板）
+ */
+dss.build.ids = function () {
+  return dss.build.registry.ids();
+};
+
+/**
+ * 读建筑定义字段的唯一入口，O(1)。沿点路径在生效定义里逐段取值；
+ * 读不到（类型未登记、没写、中间段不是对象、值为 undefined 或 null）就给零值：dss.build.zero[完整点路径]，表里没有则 0。
+ * 零值是对象或数组时每次新给一份。取到的值原样返回（只读，别改）。
+ * @param {string} id 建筑类型 ID
+ * @param {string} path 键或点路径，如 'hp'、'cost.metal'、'upgrade.to'；不是非空字符串 throw TypeError
+ * @returns {any}
+ */
+dss.build.field = function (id, path) {
+  if (typeof path !== 'string' || path === '') {
+    throw new TypeError('[dss.build] field 的路径须为非空字符串：' + String(id));
+  }
+  let cur = dss.build.def(id); // dss:def-raw
+  for (const seg of path.split('.')) {
+    if (cur === null || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, seg)) {
+      cur = undefined;
+      break;
+    }
+    cur = cur[seg]; // dss:def-raw
+  }
+  if (cur !== undefined && cur !== null) {
+    return cur;
+  }
+  const zero = Object.prototype.hasOwnProperty.call(dss.build.zero, path) ? dss.build.zero[path] : 0;
+  return zero !== null && typeof zero === 'object' ? dss.build.clone(zero) : zero;
+};
+
+/**
+ * 从初始副本整体重算生效定义（id 省略＝全部）。本棒没有修正栈：生效定义就是初始副本的深拷贝。
+ * 触发时机：register、extend 之后，set 之后（登记表的 onSet），读档（load 事件）。
+ * @param {string} [id] 给了却未登记 throw Error
+ * @returns {void}
+ */
+dss.build.recompute = function (id) {
+  const ids = id === undefined ? dss.build.ids() : [id];
+  for (const one of ids) {
+    const init = dss.build.registry.get(one);
+    if (!init) {
+      throw new Error('[dss.build] recompute 的类型未登记：' + String(one));
+    }
+    dss.build.defs[one] = dss.build.clone(init); // dss:def-raw
+  }
+};
+
+/**
+ * 抄录来源：这个类型是从哪抄的、覆盖了哪些字段。
+ * @param {string} id
+ * @returns {{ from: string | null, fields: string[] } | undefined} 拷贝；未登记返回 undefined
+ */
+dss.build.source = function (id) {
+  const s = dss.build.sources[id];
+  return s ? { from: s.from, fields: s.fields.slice() } : undefined;
+};
+
+// —— 框架模板：只留非 0 缺省（desc 是唯一的空值例外）；各建筑经 dss.build.extend('building_template', …) 抄到 ——
+dss.build.register('building_template', {
+  template: true, // 模板：不能放置；extend 抄出的建筑不继承这个标记
+  sprite: 'placeholder', // PNG 路径表的键
+  cat: 'production', // 七类之一：production、processing、logistics、compute、decor、research、transport
+  name: '建筑模板', // 显示名
+  desc: '', // 描述文字（背景故事一类），先留空；后人用 dss.build.set(id, 'desc', '…') 填
+  w: 1, // 占地宽，正整数（升级不许改）
+  h: 1, // 占地高，正整数（升级不许改）
+  tokens: 5000, // 建造花的算力〔暂定〕
+  buildDays: 1, // 声明的建造天数，正数；工期、维护工期与货运无人机占用都按它算
+  hp: 30, // 耐久上限；写 0＝不磨损、不用维护〔暂定〕
+  wear: 1, // 每月固定扣的耐久
+  layer: 'building', // 建筑所在的存档层
+  readLayers: ['floor'], // 放置时读哪几层的格子标签
+});
+
+// —— 零值表：完整点路径 → 没写时 dss.build.field 给的值（数字段零值是 0，不入表）——
+dss.build.zero = dss.build.zero || {};
+dss.build.zero.template = false; // 是不是模板
+dss.build.zero.sprite = ''; // PNG 路径表的键
+dss.build.zero.cat = ''; // 类别
+dss.build.zero.name = ''; // 显示名
+dss.build.zero.desc = ''; // 描述文字
+dss.build.zero.cost = {}; // 建造材料需求单：物品 ID → 个数
+dss.build.zero.noRemove = false; // 不可拆毁（虫洞核心与未修舱段写 true）
+dss.build.zero.core = false; // 虫洞核心标记
+dss.build.zero.scan = false; // 扫描阵列标记
+dss.build.zero.battery = false; // 为真时 powerCap 当电网电池容量（电力本棒不结算）
+dss.build.zero.layer = ''; // 所在的存档层
+dss.build.zero.readLayers = []; // 放置时读哪几层的格子标签
+dss.build.zero.tags = []; // 建筑自身带的标签
+dss.build.zero.requires = []; // 放置白名单：占格每一格都得有
+dss.build.zero.forbids = []; // 放置黑名单：占格每一格都不能有
+dss.build.zero.requiresAny = []; // 放置「至少一格」白名单
+dss.build.zero.upgrade = null; // 升级定义 { cost, tokens, days, to }；null＝不能升级
+dss.build.zero['upgrade.cost'] = {}; // 升级材料需求单
+dss.build.zero['upgrade.to'] = null; // 升级到期结果：null＝移除建筑；类型 ID＝原地换型
+dss.build.zero.yieldTag = ''; // 非空时按占格里带该标签的格逐格出产
+
+dss.tag.register('no_remove_block', { name: '不能整块拆除' });
+
+// —— 实例查询 ——
+
+/**
+ * 校验建筑地址。
+ * @param {any} addr 须为 { block: 字符串, x: 整数, y: 整数 }，否则 throw TypeError
+ * @returns {void}
+ */
+dss.build.checkAddr = function (addr) {
+  if (addr === null || typeof addr !== 'object' || typeof addr.block !== 'string' || !Number.isInteger(addr.x) || !Number.isInteger(addr.y)) {
+    throw new TypeError('[dss.build] 地址须为 { block, x, y }');
+  }
+};
+
+/**
+ * 拼一条建筑记录（get 与 list 共用）。
+ * @param {string} block
+ * @param {number} x 左上角
+ * @param {number} y 左上角
+ * @param {any} obj 建筑状态
+ * @returns {{ block: string, x: number, y: number, type: string, def: any, obj: any }} def 为 null 表示类型未登记
+ */
+dss.build.entry = function (block, x, y, obj) {
+  const type = obj.type;
+  return { block, x, y, type, def: dss.build.known(type) ? dss.build.def(type) : null, obj }; // dss:def-raw
+};
+
+/**
+ * 按地址取建筑（building 层）。
+ * @param {{ block: string, x: number, y: number }} addr 建筑任一占格
+ * @returns {{ block: string, x: number, y: number, type: string, def: any, obj: any } | null}
+ *   x、y 为左上角；obj 是存档里的活对象；def 为 null 表示类型未登记（只用来判 null，读字段一律用 dss.build.field）；空格返回 null
+ */
+dss.build.get = function (addr) {
+  dss.build.checkAddr(addr);
+  const hit = dss.grid.at(addr.block, addr.x, addr.y);
+  return hit ? dss.build.entry(addr.block, hit.x, hit.y, hit.obj) : null;
+};
+
+/**
+ * 列出所有动过的区块（地点登记顺序，区块内按 y 再 x）里的建筑，每座一次，含工地与类型未登记的。不 touch。
+ * @param {{ block?: string, type?: string, cat?: string }} [filter] 按区块、类型、类别过滤；按类别过滤时跳过类型未登记的
+ * @returns {Array<{ block: string, x: number, y: number, type: string, def: any, obj: any }>}
+ */
+dss.build.list = function (filter) {
+  const f = filter || {};
+  const blocks = f.block !== undefined ? [f.block] : dss.place.list({ kind: 'block' });
+  /** @type {any[]} */
+  const out = [];
+  for (const block of blocks) {
+    dss.grid.each(block, function (obj, x, y) {
+      if (f.type !== undefined && obj.type !== f.type) {
+        return;
+      }
+      if (f.cat !== undefined && (!dss.build.known(obj.type) || dss.build.field(obj.type, 'cat') !== f.cat)) {
+        return;
+      }
+      out.push(dss.build.entry(block, x, y, obj));
+    });
+  }
+  return out;
+};
+
+/**
+ * 建筑的容器。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {any} 容器 { slots, items }；没有建筑或没有容器（slots 为 0）返回 null；类型未登记的建筑有 inv 就返回
+ */
+dss.build.container = function (addr) {
+  const g = dss.build.get(addr);
+  return g && g.obj.inv ? g.obj.inv : null;
+};
+
+/**
+ * 是否在工作：有建筑、类型已登记且没有任何停工原因。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {boolean}
+ */
+dss.build.isWorking = function (addr) {
+  const g = dss.build.get(addr);
+  return g !== null && dss.build.known(g.type) && Object.keys(g.obj.stop).length === 0;
+};
+
+/**
+ * 是否已建成：有建筑且不是工地（停工原因里没有 build）。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {boolean}
+ */
+dss.build.isBuilt = function (addr) {
+  const g = dss.build.get(addr);
+  return g !== null && g.obj.stop.build !== true;
+};
+
+// —— 放置、工地与拆除 ——
+
+/**
+ * 放置建筑（全有或全无）。免费放置当场建成；否则成为工地并排一条 build 任务，到期由任务调 finish 建成。
+ * 抛错：type 未登记、w 或 h 读作 0、layer 未登记或是生成层 → throw Error。
+ * 检查顺序与 reason：
+ *  1. 类型是模板 → 'template'
+ *  2. 区块状态：虫洞核心（core 为真）——本区块已有核心 → 'core_exists'，区块 hidden → 'not_available'；其它建筑——区块不是 open → 'not_open'
+ *  3. 几何（出界、没有地板、被占）→ 'blocked'
+ *  4. 占格在 readLayers 各层上的格子标签不满足 requires、forbids、requiresAny → { reason: 'tags', missing, forbidden }
+ *  5. opts.free 为真：跳过 6–8
+ *  6. 材料（cost 非空时）：没给 opts.from → 'no_source'；经 dss.wormhole.send 演算不通过 → 'source_not_core'、'missing_items' 或 'freight'
+ *  7. 无人机（建虫洞核心不检查）：工程无人机不够 → 'no_work_drone'；货运无人机不够 → 'no_drone'
+ *  8. 算力（tokens 大于 0 时，最后检查）：dss.compute.spend(tokens, 'build') 不成 → 'compute'
+ * 执行：正式取料 → 写进格子（工地带停工原因 build）→ 非免费时排 build 任务 → emit('build', { block, x, y, type, from, task, endDay })
+ *（免费或 cost 为空时 from 为 null；免费时 task、endDay 为 null）→ 免费时随即 finish。
+ * @param {string} block 区块 ID
+ * @param {string} type 建筑类型 ID
+ * @param {number} x 左上角
+ * @param {number} y 左上角
+ * @param {{ from?: { block: string, x: number, y: number }, free?: boolean }} [opts] from：出材料的虫洞核心（可在别的区块，来源付运费）；free：免费放置
+ * @returns {{ ok: true, addr: { block: string, x: number, y: number }, task: string | null }
+ *         | { ok: false, reason: 'template'|'core_exists'|'not_available'|'not_open'|'blocked'|'no_source'|'source_not_core'|'missing_items'|'freight'|'no_work_drone'|'no_drone'|'compute' }
+ *         | { ok: false, reason: 'tags', missing: string[], forbidden: string[] }}
+ */
+dss.build.place = function (block, type, x, y, opts) {
+  const o = opts || {};
+  if (!dss.build.known(type)) {
+    throw new Error('[dss.build] place 的类型未登记：' + String(type));
+  }
+  const w = dss.build.field(type, 'w');
+  const h = dss.build.field(type, 'h');
+  if (w === 0 || h === 0) {
+    throw new Error('[dss.build] 建筑定义须写 w、h：' + type);
+  }
+  const layer = dss.build.field(type, 'layer');
+  if (!dss.layer.has(layer) || dss.layer.get(layer).generated) {
+    throw new Error('[dss.build] 建筑的 layer 未登记或是生成层：' + type + ' ' + String(layer));
+  }
+  if (dss.build.field(type, 'template')) {
+    return { ok: false, reason: 'template' };
+  }
+  const core = dss.build.field(type, 'core');
+  const state = dss.place.state(block);
+  if (core && dss.wormhole.coreOf(block) !== null) {
+    return { ok: false, reason: 'core_exists' };
+  }
+  if (core && state === 'hidden') {
+    return { ok: false, reason: 'not_available' };
+  }
+  if (!core && state !== 'open') {
+    return { ok: false, reason: 'not_open' };
+  }
+  if (!dss.grid.canPlace(block, x, y, w, h, { layer })) {
+    return { ok: false, reason: 'blocked' };
+  }
+  const rule = {
+    requires: dss.build.field(type, 'requires'),
+    forbids: dss.build.field(type, 'forbids'),
+    requiresAny: dss.build.field(type, 'requiresAny'),
+  };
+  const fit = dss.layer.match(block, dss.build.field(type, 'readLayers'), x, y, w, h, rule);
+  if (!fit.ok) {
+    return { ok: false, reason: 'tags', missing: fit.missing, forbidden: fit.forbidden };
+  }
+  const cost = dss.item.demand(dss.build.field(type, 'cost'));
+  const paid = !o.free && Object.keys(cost).length > 0;
+  if (!o.free) {
+    if (paid) {
+      if (!o.from) {
+        return { ok: false, reason: 'no_source' };
+      }
+      const dry = dss.wormhole.send(o.from, { block }, cost, { purpose: 'build', dryRun: true });
+      if (!dry.ok) {
+        return { ok: false, reason: dry.reason };
+      }
+    }
+    if (!core) {
+      if (dss.drone.work(block).free < dss.drone.workNeed(type)) {
+        return { ok: false, reason: 'no_work_drone' };
+      }
+      if (dss.drone.cargo(block).free < dss.drone.cargoNeed(type, cost)) {
+        return { ok: false, reason: 'no_drone' };
+      }
+    }
+    const tokens = dss.build.field(type, 'tokens');
+    if (tokens > 0 && !dss.compute.spend(tokens, 'build')) {
+      return { ok: false, reason: 'compute' };
+    }
+  }
+  const days = o.free ? 0 : dss.build.buildDays(block, type, x, y);
+  if (paid && !dss.wormhole.send(o.from, { block }, cost, { purpose: 'build' }).ok) {
+    throw new Error('[dss.build] place 演算通过而正式取料失败：' + type);
+  }
+  /** @type {any} */
+  const obj = { type, hp: dss.build.field(type, 'hp'), power: 0, stop: { build: true } };
+  const slots = dss.build.field(type, 'slots');
+  if (slots > 0) {
+    obj.inv = dss.item.container(slots);
+  }
+  dss.grid.put(block, x, y, w, h, obj, layer);
+  const task = o.free ? null : dss.task.add(block, { kind: 'build', at: [x, y], days });
+  const endDay = o.free ? null : dss.time.day + days;
+  dss.emit('build', { block, x, y, type, from: paid ? o.from.block : null, task, endDay });
+  if (o.free) {
+    dss.build.finish({ block, x, y });
+  }
+  return { ok: true, addr: { block, x, y }, task };
+};
+
+/**
+ * 距离修正系数（建造工期与计时作业共用）：1 + d / dss.cfg.buildFactorTiles〔暂定〕。
+ * d 是 (x, y) 到本区块虫洞核心左上角的直线距离；本区块还没有核心时 d 按 0。
+ * @param {string} block
+ * @param {number} x
+ * @param {number} y
+ * @returns {number} ≥ 1
+ */
+dss.build.distanceFactor = function (block, x, y) {
+  const core = dss.wormhole.coreOf(block);
+  const d = core ? dss.grid.distance(x, y, core.x, core.y) : 0;
+  return 1 + d / dss.cfg.buildFactorTiles;
+};
+
+/**
+ * 建造工期：max(1, ceil(声明的 buildDays × dss.build.distanceFactor(block, x, y)))。
+ * @param {string} block
+ * @param {string} type 未登记 throw Error
+ * @param {number} x
+ * @param {number} y
+ * @returns {number} ≥ 1 的整数（天）
+ */
+dss.build.buildDays = function (block, type, x, y) {
+  if (!dss.build.known(type)) {
+    throw new Error('[dss.build] buildDays 的类型未登记：' + String(type));
+  }
+  return Math.max(1, Math.ceil(dss.build.field(type, 'buildDays') * dss.build.distanceFactor(block, x, y)));
+};
+
+/**
+ * 工地建成（build 任务到期时调用，免费放置也调用）：清掉停工原因 build，emit('buildready', { block, x, y, type })；
+ * 建成的是虫洞核心且区块还是 available 时，随后 dss.place.open(block) 打开区块。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {boolean} 没有建筑或不是工地返回 false
+ */
+dss.build.finish = function (addr) {
+  const g = dss.build.get(addr);
+  if (!g || g.obj.stop.build !== true) {
+    return false;
+  }
+  dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'build', false);
+  dss.emit('buildready', { block: g.block, x: g.x, y: g.y, type: g.type });
+  if (dss.build.field(g.type, 'core') && dss.place.state(g.block) === 'available') {
+    dss.place.open(g.block);
+  }
+  return true;
+};
+
+/**
+ * 拆掉一座建筑时该返还的东西：容器内容 ＋ 造价全额（类型未登记的只有容器内容）。
+ * 作业（obj.job）的原料与产出不计入：拆机不退。remove 与 removeBlock 共用。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {Record<string, number>} 物品 ID → 个数；没有建筑为 {}
+ */
+dss.build.refund = function (addr) {
+  const g = dss.build.get(addr);
+  /** @type {Record<string, number>} */
+  const out = {};
+  if (!g) {
+    return out;
+  }
+  const parts = [g.obj.inv ? dss.item.contents(g.obj.inv) : {}, dss.item.demand(dss.build.field(g.type, 'cost'))];
+  for (const part of parts) {
+    for (const id of Object.keys(part)) {
+      if (part[id] > 0) {
+        out[id] = (out[id] || 0) + part[id];
+      }
+    }
+  }
+  return out;
+};
+
+/**
+ * 拆除一座建筑（两步式溢出确认）。返还（见 refund）当场放进本区块虫洞核心的容器，不扣算力、不排任务。
+ * 检查顺序与 reason：
+ *  1. 没有建筑 → 'no_building'
+ *  2. 定义写了 noRemove → 'no_remove'
+ *  3. 核心容器放不下全部返还且没带 opts.destroyOverflow → 'overflow'（附全部返还 returns 与放不下的 overflow；不改任何状态）
+ * 执行：清掉占格；能放的放进核心，放不下的销毁；emit('unbuild', { block, x, y, type, returned, destroyed, via: 'single' })。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {{ destroyOverflow?: boolean }} [opts] destroyOverflow：确认销毁放不下的部分
+ * @returns {{ ok: true, returned: Record<string, number>, destroyed: Record<string, number> }
+ *         | { ok: false, reason: 'no_building'|'no_remove' }
+ *         | { ok: false, reason: 'overflow', returns: Record<string, number>, overflow: Record<string, number> }}
+ */
+dss.build.remove = function (addr, opts) {
+  const g = dss.build.get(addr);
+  if (!g) {
+    return { ok: false, reason: 'no_building' };
+  }
+  if (dss.build.field(g.type, 'noRemove')) {
+    return { ok: false, reason: 'no_remove' };
+  }
+  const returns = dss.build.refund(g);
+  const core = dss.wormhole.coreOf(g.block);
+  const into = core && !(core.x === g.x && core.y === g.y) ? dss.build.container(core) : null;
+  const overflow = into ? dss.item.addMany(into, returns, { dryRun: true }) : { ...returns };
+  if (Object.keys(overflow).length > 0 && !(opts && opts.destroyOverflow)) {
+    return { ok: false, reason: 'overflow', returns, overflow };
+  }
+  dss.grid.clear(g.block, g.x, g.y, dss.build.field(g.type, 'layer') || 'building');
+  const destroyed = into ? dss.item.addMany(into, returns) : overflow;
+  /** @type {Record<string, number>} */
+  const returned = {};
+  for (const id of Object.keys(returns)) {
+    const n = returns[id] - (destroyed[id] || 0);
+    if (n > 0) {
+      returned[id] = n;
+    }
+  }
+  dss.emit('unbuild', { block: g.block, x: g.x, y: g.y, type: g.type, returned, destroyed, via: 'single' });
+  return { ok: true, returned, destroyed };
+};
+
+// —— 停工原因 ——
+
+/**
+ * 设或清一个停工原因（如 'build' 工地、'wear' 磨损见底、'power' 缺电）。有变化时 emit('buildstop', { block, x, y, reason, on })。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {string} reason 非空字符串，否则 throw TypeError
+ * @param {boolean} on true＝设上，false＝清掉
+ * @returns {boolean} 没有建筑返回 false；有建筑返回 true（不论有没有变化）
+ */
+dss.build.setStop = function (addr, reason, on) {
+  if (typeof reason !== 'string' || reason === '') {
+    throw new TypeError('[dss.build] 停工原因须为非空字符串');
+  }
+  const g = dss.build.get(addr);
+  if (!g) {
+    return false;
+  }
+  const had = g.obj.stop[reason] === true;
+  if (on && !had) {
+    g.obj.stop[reason] = true;
+  } else if (!on && had) {
+    delete g.obj.stop[reason];
+  }
+  if (!!on !== had) {
+    dss.emit('buildstop', { block: g.block, x: g.x, y: g.y, reason, on: !!on });
+  }
+  return true;
+};
+
+// —— 读档 ——
+
+/**
+ * 读档后的处理（load 事件调用）：先重算全部生效定义；再对类型未登记的建筑告警一次（dss.warnOnce('build:' + type, …)），
+ * 并对容器里的每种物品调 dss.item.stackOf（未登记的物品由它告警一次）。
+ * @returns {void}
+ */
+dss.build.onLoad = function () {
+  dss.build.recompute();
+  for (const e of dss.build.list()) {
+    if (!dss.build.known(e.type)) {
+      dss.warnOnce('build:' + e.type, '[dss.build] 建筑类型未登记，转为空闲：' + e.type);
+    }
+    if (e.obj.inv) {
+      for (const id of Object.keys(dss.item.contents(e.obj.inv))) {
+        dss.item.stackOf(id);
+      }
+    }
+  }
+};
+
+dss.on('load', function () {
+  dss.build.onLoad();
+});
