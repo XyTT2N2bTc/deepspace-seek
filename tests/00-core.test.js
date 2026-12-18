@@ -413,48 +413,45 @@ test('boot 开启主循环：每帧发 tick、dt 封顶，pagehide 时存档', (
 // —— 静态扫描门禁（final/interfaces.md §1 第 10、14 条，§17）——
 
 /**
- * 去掉一行里字符串字面量的内容（保留引号），便于配平与查找。
+ * 扫一行源码，找出字符串外的第一个 //（行尾注释）并分出两种形态（各门禁查找与配平都经它，是「哪里算字符串、哪里算注释」的唯一判定）。
  * @param {string} line
- * @returns {string}
+ * @returns {{ bare: string, kept: string }} bare：去掉行尾注释与字符串内容（保留引号）；kept：只去掉行尾注释，字符串原样
  */
-function stripStrings(line) {
-  let out = '';
+function scan(line) {
+  let bare = '';
   let q = '';
-  for (let i = 0; i < line.length; i += 1) {
+  let i = 0;
+  for (; i < line.length; i += 1) {
     const c = line[i];
     if (q) {
       if (c === '\\') {
         i += 1;
       } else if (c === q) {
         q = '';
-        out += c;
+        bare += c;
       }
     } else if (c === '\'' || c === '"' || c === '`') {
       q = c;
-      out += c;
+      bare += c;
+    } else if (c === '/' && line[i + 1] === '/') {
+      break;
     } else {
-      out += c;
+      bare += c;
     }
   }
-  return out;
+  return {
+    bare,
+    kept: line.slice(0, i),
+  };
 }
 
 /**
- * 去掉行尾 // 注释（字符串外的第一个 //）。入参须已 stripStrings。
- * @param {string} s
- */
-function dropTail(s) {
-  const i = s.indexOf('//');
-  return i < 0 ? s : s.slice(0, i);
-}
-
-/**
- * 一行里的代码部分：去掉字符串内容与行尾 // 注释（各门禁查找与配平都先过它）。
+ * 一行里的代码部分：去掉字符串内容与行尾 // 注释。
  * @param {string} line
  * @returns {string}
  */
 function codeOf(line) {
-  return dropTail(stripStrings(line));
+  return scan(line).bare;
 }
 
 /** 开括号，与 CLOSE 里同下标的闭括号成对。 */
@@ -538,16 +535,17 @@ function checkDefStyle(text, file) {
       i = checkBuildBlock(lines, i, file, bad);
       continue;
     }
+    // 开括号后直接换行、实参写在下一行：也是没在本行闭合的短定义
+    const dangling = /\.(register|set)\(\s*$/.test(s);
     const calls = Array.from(s.matchAll(/\.(register|set)\(\s*[^)\s]/g));
-    if (calls.length === 0) {
+    if (calls.length === 0 && !dangling) {
       continue;
     }
     if (calls.length > 1) {
       say(i, '一行多条 register/set');
     }
     // 从调用的开括号起到行尾须配平：开括号在本行闭合，其后也没有多出来的括号
-    const open = /** @type {number} */ (calls[0].index) + calls[0][1].length + 1;
-    if (!balanced(s.slice(open))) {
+    if (dangling || !balanced(s.slice(/** @type {number} */ (calls[0].index) + calls[0][1].length + 1))) {
       say(i, '短定义未在本行闭合或括号不配平');
     }
     if (raw.includes('*/')) {
@@ -611,7 +609,7 @@ function checkBuildBlock(lines, start, file, bad) {
       continue;
     }
     const value = rest.slice(0, -1).trim();
-    const rawValue = dropTail(raw.slice(raw.indexOf(':') + 1)).trim().replace(/,$/, '').trim();
+    const rawValue = scan(raw).kept.slice(raw.indexOf(':') + 1).trim().replace(/,$/, '').trim();
     if (value === '' || !balanced(value) || topComma(value)) {
       say(i, '建筑一行多个字段或值不配平');
       continue;
@@ -742,6 +740,32 @@ test('源文件的定义写法：短定义一行一条、建筑一个字段一�
     '',
   ].join('\n');
   assert.deepEqual(checkDefStyle(good, 'good.js'), []);
+  // 加固：以下反例各验一条判据，并钉住报告的「文件:行号 说明」（报错行号错了，后人会去改错行）
+  const more = [
+    ['开括号后直接换行的短定义（独立审查 F-A-5；A.feature「调用在本行闭合」）', 'dss.cfg.a = 1;\ndss.item.register(\n  \'ore\', { name: \'矿石\' });\n', ['bad.js:2 短定义未在本行闭合或括号不配平']],
+    ['短定义行含星号斜杠（A.feature「行内不含星号斜杠」）', 'dss.tag.register(\'a\', {}); /* 旧 */\n', ['bad.js:1 短定义行含星号斜杠']],
+    ['一行两处 cfg 赋值报在第二行（A.feature「每行至多一处 dss.cfg.<键> = 赋值」）', 'dss.cfg.a = 1;\ndss.cfg.b = 2; dss.cfg.c = 3;\n', ['bad.js:2 一行多处 dss.cfg 赋值']],
+    ['building_template 的 desc 不是字符串字面量（A.feature「desc…值为字符串字面量」）', 'dss.build.register(\'building_template\', {\n  desc: someText,\n});\n', ['bad.js:2 building_template 的 desc 须为字符串字面量']],
+    ['建筑登记块没有收尾（A.feature「其后直到同层 });」）', 'dss.build.register(\'x_mill\', {\n  w: 1,', ['bad.js:1 建筑定义块没有收尾 });']],
+  ];
+  for (const [name, text, want] of more) {
+    assert.deepEqual(checkDefStyle(text, 'bad.js'), want, name);
+  }
+  // 加固：以下正例各验一处「不误报」（A.feature「缺陷不在时不误报」）——字符串里的括号与 // 不算代码（清洁者报告 U-gate-strip-insensitive；独立审查 F-A-6）；
+  // 行尾注释里的调用不算第二条；纯注释行里的示例调用不查（派工备注 9：门禁 1 跳过纯注释行的口径协调者接受）；建筑字段行尾逗号后可跟 // 注释
+  const moreGood = [
+    'dss.item.register(\'half\', { name: \'半个括号 ( 在字符串里\' });',
+    'dss.tag.register(\'a\', {}); // 旧写法：dss.tag.register(\'b\', {});',
+    '// 改法示例：dss.tag.register(\'a\', {}); dss.tag.register(\'b\', {',
+    ' * 例 dss.build.set(\'metal_smelter\', \'cost.metal\', 8); dss.build.set(',
+    'dss.build.register(\'building_template\', {',
+    '  desc: \'说明里有 // 两个斜杠\', // 模板说明',
+    '  w: 1, // 宽 { 不算括号',
+    '  note: \'花括号 { 与逗号 , 在字符串里\',',
+    '});',
+    '',
+  ].join('\n');
+  assert.deepEqual(checkDefStyle(moreGood, 'good.js'), []);
 });
 
 test('源文件读建筑字段只经 dss.build.field', () => {
@@ -767,6 +791,9 @@ test('源文件读建筑字段只经 dss.build.field', () => {
   for (const [file, line] of goods) {
     assert.deepEqual(checkDefRead(line, file), [], '正例误报：' + file + ' ' + line);
   }
+  // 加固（A.feature「只有 js/40-build.js 里行尾带 // dss:def-raw 的行例外」）：别的文件带了标记也不放行；字符串里的 .def. 不算读字段
+  assert.deepEqual(checkDefRead('const d = dss.build.def(id); // dss:def-raw', 'js/60-drone.js'), ['js/60-drone.js:1 直接读建筑定义字段']);
+  assert.deepEqual(checkDefRead('console.warn(\'别直接读 x.def.hp\');', 'js/60-drone.js'), []);
 });
 
 test('公开函数必有 JSDoc', () => {
