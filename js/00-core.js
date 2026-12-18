@@ -6,7 +6,7 @@
 //   dss.on(name, fn)、dss.off(name, fn)、dss.emit(name, payload)
 //   dss.uid(prefix)、dss.uidCount（计数器，存于存档 global.core.uid，由 js/90-save.js 读写）
 //   dss.warnOnce(key, ...msg)、dss.warnedKeys（本次运行已告警的键）
-//   dss.booted（布尔）、dss.boot()、dss.frame(now)（主循环一帧）
+//   dss.booted（布尔）、dss.boot()、dss.frame(now)（主循环一帧）、dss.requestFrame()（预约下一帧）
 //   dss.tag.register/get/has/ids/set、dss.tag.match(have, rule)
 //   dss.save.register/get/has/ids/set（存档提供者登记表；其余存档方法在 js/90-save.js）
 //   事件：newgame、boot、tick（本文件发出）
@@ -41,19 +41,18 @@ dss.registry = function (name, defaults, opts) {
   if (typeof name !== 'string' || name === '') {
     throw new TypeError('[dss.registry] 表名须为非空字符串');
   }
-  const tag = '[dss.' + name + '] ';
+  const prefix = '[dss.' + name + '] ';
   const base = defaults || {};
-  const o = opts || {};
   /** @type {Map<string, any>} */
   const items = new Map();
   return {
     name,
     register(id, def) {
       if (typeof id !== 'string' || !dss.idPattern.test(id)) {
-        throw new TypeError(tag + 'ID 须为 snake_case：' + String(id));
+        throw new TypeError(prefix + 'ID 须为 snake_case：' + String(id));
       }
       if (def === null || typeof def !== 'object' || Array.isArray(def)) {
-        throw new TypeError(tag + '定义须为对象：' + id);
+        throw new TypeError(prefix + '定义须为对象：' + id);
       }
       const merged = { ...base };
       for (const k of Object.keys(def)) {
@@ -63,7 +62,7 @@ dss.registry = function (name, defaults, opts) {
       }
       merged.id = id;
       if (items.has(id)) {
-        console.warn(tag + '重复登记，后者覆盖：' + id);
+        console.warn(prefix + '重复登记，后者覆盖：' + id);
       }
       items.set(id, merged);
       return merged;
@@ -82,17 +81,17 @@ dss.registry = function (name, defaults, opts) {
     },
     set(id, path, value) {
       if (dss.booted) {
-        throw new Error(tag + 'set 只在载入期可用：' + String(id));
+        throw new Error(prefix + 'set 只在载入期可用：' + String(id));
       }
       if (typeof path !== 'string') {
-        throw new TypeError(tag + 'set 的路径须为字符串：' + String(id));
+        throw new TypeError(prefix + 'set 的路径须为字符串：' + String(id));
       }
       const segs = path.split('.');
       if (segs.some((s) => s === '')) {
-        throw new TypeError(tag + 'set 的路径段不能为空：' + String(id) + ' ' + path);
+        throw new TypeError(prefix + 'set 的路径段不能为空：' + String(id) + ' ' + path);
       }
       if (!items.has(id)) {
-        throw new Error(tag + 'set 的 ID 未登记：' + String(id));
+        throw new Error(prefix + 'set 的 ID 未登记：' + String(id));
       }
       let obj = items.get(id);
       let missing = false;
@@ -113,11 +112,11 @@ dss.registry = function (name, defaults, opts) {
         missing = true;
       }
       if (missing) {
-        console.warn(tag + 'set 的键在定义里没有，照写：' + id + ' ' + path);
+        console.warn(prefix + 'set 的键在定义里没有，照写：' + id + ' ' + path);
       }
       obj[last] = value;
-      if (typeof o.onSet === 'function') {
-        o.onSet(id);
+      if (opts && typeof opts.onSet === 'function') {
+        opts.onSet(id);
       }
     },
   };
@@ -240,6 +239,16 @@ dss.warnOnce = function (key, ...msg) {
 dss.lastFrame = 0;
 
 /**
+ * 预约下一帧（唯一调用 requestAnimationFrame 的地方）：到时调 dss.frame(时间戳)。只在浏览器里可用，调用方先判 typeof requestAnimationFrame。
+ * @returns {void}
+ */
+dss.requestFrame = function () {
+  requestAnimationFrame(function (t) {
+    dss.frame(t);
+  });
+};
+
+/**
  * 主循环一帧：发 tick 事件（dt 为与上帧的毫秒差，上限 dss.cfg.maxFrameMs），再预约下一帧。
  * @param {number} now requestAnimationFrame 给的时间戳
  * @returns {void}
@@ -248,9 +257,7 @@ dss.frame = function (now) {
   const dt = dss.lastFrame ? Math.min(Math.max(now - dss.lastFrame, 0), dss.cfg.maxFrameMs) : 0;
   dss.lastFrame = now;
   dss.emit('tick', { dt });
-  requestAnimationFrame(function (t) {
-    dss.frame(t);
-  });
+  dss.requestFrame();
 };
 
 /**
@@ -273,9 +280,7 @@ dss.boot = function () {
   }
   dss.emit('boot', { loaded: !!loaded });
   if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(function (t) {
-      dss.frame(t);
-    });
+    dss.requestFrame();
   }
   if (typeof addEventListener === 'function') {
     addEventListener('pagehide', function () {
@@ -343,22 +348,22 @@ dss.tag.set = function (id, path, value) {
  * @returns {{ ok: true } | { ok: false, missing: string[], forbidden: string[] }} missing、forbidden 均按 rule 顺序
  */
 dss.tag.match = function (have, rule) {
-  const r = rule || {};
-  const lists = [have, r.requires || [], r.forbids || []];
-  for (const l of lists) {
-    if (!Array.isArray(l) || l.some((x) => typeof x !== 'string')) {
+  const given = rule || {};
+  const lists = [have, given.requires || [], given.forbids || []];
+  for (const list of lists) {
+    if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) {
       throw new TypeError('[dss.tag] match 的 have、requires、forbids 须为字符串数组');
     }
   }
-  const known = lists.map((l) => l.filter((id) => {
+  const [owned, requires, forbids] = lists.map((list) => list.filter((id) => {
     if (dss.tag.has(id)) {
       return true;
     }
     dss.warnOnce('tag:' + id, '[dss.tag] 标签未登记，当作不存在：' + id);
     return false;
   }));
-  const missing = known[1].filter((id) => !known[0].includes(id));
-  const forbidden = known[2].filter((id) => known[0].includes(id));
+  const missing = requires.filter((id) => !owned.includes(id));
+  const forbidden = forbids.filter((id) => owned.includes(id));
   if (missing.length === 0 && forbidden.length === 0) {
     return { ok: true };
   }

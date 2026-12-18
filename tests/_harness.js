@@ -1,6 +1,6 @@
 // @ts-check
 // [模块职责] 块 A 的测试载入器：在新的 node vm 上下文里按序载入 js/ 下的经典脚本（final/interfaces.md §17）。
-// [公开接口] load(names, opts)、plain(x)。
+// [公开接口] load(names, opts)、run(ctx, name)、plain(x)、logHas(entry, s)、ROOT。
 // [覆盖与扩展点] 后人要给上下文加全局（例如假的 requestAnimationFrame）时，在 load 返回的 ctx 上直接赋值即可，不必改本文件。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
 'use strict';
@@ -41,6 +41,17 @@ function memoryStorage(map) {
 }
 
 /**
+ * 在已有的 vm 上下文里执行 js/ 下的一个经典脚本（读文件并执行的唯一入口；load 逐个调它，测试要在 load 返回的 ctx 上接着载入时也调它）。
+ * @param {any} ctx load 返回的 ctx
+ * @param {string} name 文件名去前缀路径与 .js，如 '90-save'
+ * @returns {void}
+ */
+function run(ctx, name) {
+  const file = path.join(ROOT, 'js', name + '.js');
+  vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
+}
+
+/**
  * 在新的 vm 上下文里按序载入 js/ 下的经典脚本。
  * @param {string[]} names 文件名去前缀路径与 .js，如 ['00-core', '10-time']
  * @param {{ storage?: boolean }} [opts] storage 为真时提供内存版 localStorage
@@ -74,9 +85,7 @@ function load(names, opts) {
   }
   vm.createContext(ctx);
   for (const name of names) {
-    const file = path.join(ROOT, 'js', name + '.js');
-    const code = fs.readFileSync(file, 'utf8');
-    vm.runInContext(code, ctx, { filename: file });
+    run(ctx, name);
   }
   return {
     dss: ctx.dss,
@@ -95,8 +104,20 @@ function plain(x) {
   return x === undefined ? undefined : JSON.parse(JSON.stringify(x));
 }
 
+/**
+ * 一条日志（logs.warn / logs.error 里的一项，即一次调用的全部实参）是否含某段文本。
+ * @param {any[]} entry
+ * @param {string} s
+ * @returns {boolean}
+ */
+function logHas(entry, s) {
+  return entry.map(String).join(' ').includes(s);
+}
+
 module.exports = {
   load,
+  run,
   plain,
+  logHas,
   ROOT,
 };

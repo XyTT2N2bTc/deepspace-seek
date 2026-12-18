@@ -7,10 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { load, plain, ROOT } = require('./_harness.js');
+const { load, run, plain, logHas } = require('./_harness.js');
 
 /**
  * 给 dss.place 装替身。
@@ -29,15 +26,6 @@ function stubPlace(dss, world) {
   return got;
 }
 
-/**
- * 日志条目是否含某段文本。
- * @param {any[]} entry
- * @param {string} s
- */
-function has(entry, s) {
-  return entry.map(String).join(' ').includes(s);
-}
-
 test('载入期在 90-save.js 之前登记存档提供者不报错', () => {
   const { dss, ctx, logs } = load(['00-core']);
   const reg = dss.save.register;
@@ -45,8 +33,7 @@ test('载入期在 90-save.js 之前登记存档提供者不报错', () => {
   dss.save.register('probe', { save: () => ({ n: 1 }), load: (d) => seen.push(d) });
   assert.equal(logs.error.length, 0);
   assert.equal(dss.save.has('probe'), true);
-  const file = path.join(ROOT, 'js', '90-save.js');
-  vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
+  run(ctx, '90-save');
   stubPlace(dss, { children: {} });
   assert.equal(logs.error.length, 0);
   assert.equal(dss.save.register, reg);
@@ -160,7 +147,7 @@ test('本地存储抛异常时 save/load/clear 不抛、返回失败并记错误
   assert.equal(r, null);
   assert.equal(saves.length, 0);
   assert.equal(logs.error.length, 1);
-  assert.ok(has(logs.error[0], 'dss.save'));
+  assert.ok(logHas(logs.error[0], 'dss.save'));
   ctx.localStorage = { getItem: boom('SecurityError'), setItem: () => undefined, removeItem: boom('SecurityError') };
   let a;
   let b;
@@ -171,7 +158,7 @@ test('本地存储抛异常时 save/load/clear 不抛、返回失败并记错误
   assert.equal(a, false);
   assert.equal(b, false);
   assert.equal(logs.error.length, 3);
-  assert.ok(has(logs.error[1], 'dss.save') && has(logs.error[2], 'dss.save'));
+  assert.ok(logHas(logs.error[1], 'dss.save') && logHas(logs.error[2], 'dss.save'));
   ctx.localStorage = real;
   const root = dss.save.save();
   assert.equal(typeof root.version, 'number');
