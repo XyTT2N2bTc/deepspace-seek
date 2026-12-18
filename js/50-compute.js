@@ -37,7 +37,7 @@ dss.compute.loadBar = function (d, key) {
   if (v === undefined) {
     return 0;
   }
-  if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+  if (Number.isFinite(v) && v >= 0) {
     return v;
   }
   dss.warnOnce('compute:load:' + key, '[dss.compute] 存档 compute.' + key + ' 不是非负有限数，按 0 读：', v);
@@ -158,7 +158,7 @@ dss.compute.overdraft = function () {
  * @returns {void}
  */
 dss.compute.checkCost = function (fn, n, reason) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
+  if (!Number.isFinite(n) || n <= 0) {
     throw new RangeError('[dss.compute] ' + fn + ' 的数量须为正有限数：' + String(n));
   }
   if (typeof reason !== 'string') {

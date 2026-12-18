@@ -71,7 +71,7 @@ dss.time.loadFallback = function (data, key, value) {
  * @returns {void}
  */
 dss.time.loadState = function (data) {
-  const d = data !== null && typeof data === 'object' ? data : {};
+  const d = data === undefined || data === null ? {} : data;
   const def = dss.cfg.defaultSpeed;
   dss.time.day = dss.time.isDays(d.day) ? d.day : dss.time.loadFallback(data, 'day', 0);
   const saved = Array.isArray(d.unlocked) ? d.unlocked : null;
@@ -197,7 +197,7 @@ dss.time.advance = function (n) {
  * @returns {number} 本次推进的天数
  */
 dss.time.update = function (dtMs) {
-  if (typeof dtMs !== 'number' || !Number.isFinite(dtMs) || dtMs < 0) {
+  if (!Number.isFinite(dtMs) || dtMs < 0) {
     throw new RangeError('[dss.time] update 的毫秒数须为非负有限数：' + String(dtMs));
   }
   if (dss.time.paused) {
