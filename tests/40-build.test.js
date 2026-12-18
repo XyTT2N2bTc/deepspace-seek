@@ -968,6 +968,12 @@ function scenarios() {
     assert.deepEqual(fx.calls.clear, [{ block: 'b', x: 0, y: 0, layer: 'building' }]);
     assert.equal(fx.calls.spend.length, 0);
     assert.equal(fx.calls.taskAdd.length, 0);
+    // 合法物品 ID 也可以与普通对象的内置成员同名。
+    dss.item.register('constructor', { stack: 2 });
+    const next = fx.free('b', 'mill', 0, 0);
+    dss.item.add(dss.build.container(next), 'constructor', 3);
+    assert.deepEqual(plain(dss.build.remove(next)), { ok: true, returned: { constructor: 3, ore: 2 }, destroyed: {} });
+    assert.equal(dss.item.count(fx.core('b'), 'constructor'), 3);
   });
 
   scenario('@P1', '拆除时作业的原料与产出都不退', () => {
@@ -1300,6 +1306,14 @@ function scenarios() {
     assert.equal(reason(dss.build.removeBlock('b2', to)), 'bad_target');
     assert.equal(reason(dss.build.removeBlock('b2', at('b2', 5, 5))), 'bad_target');
     assert.equal(reason(dss.build.removeBlock('a', to)), 'not_open');
+    // 运输已发生时，关闭失败须带来源回报，不能再广播拆除完成。
+    const interrupted = world();
+    blockToRemove(interrupted, 5);
+    const target = interrupted.dss.wormhole.coreOf('b2');
+    interrupted.dss.on('wormhole', () => interrupted.dss.place.close('b'));
+    assert.throws(() => interrupted.dss.build.removeBlock('b', target, { confirm: true }), /\[dss\.build\].*关闭失败/);
+    assert.equal(interrupted.events('wormhole').length, 1);
+    assert.deepEqual(interrupted.events('blockremove'), []);
     delete dss.place.close;
     assert.throws(() => dss.build.removeBlock('b2', to), /\[dss\.build\].*close/);
   });
@@ -1348,6 +1362,29 @@ function scenarios() {
     assert.deepEqual(fx.calls.close, []);
     assert.deepEqual(fx.timeline, []);
     assert.equal(dss.place.state('b'), 'open');
+    // 预演有空间，但同步的 unbuild 订阅者在正式运输前占用了目标核心。
+    const late = world();
+    blockToRemove(late, 5);
+    const target = late.dss.wormhole.coreOf('b2');
+    const source = late.snap('b');
+    late.dss.on('unbuild', () => late.fill(late.core('b2')));
+    assert.deepEqual(plain(late.dss.build.removeBlock('b', target, { confirm: true })), {
+      ok: false,
+      reason: 'no_room',
+      overflow: { energy_block: 3, ore: 5, metal: 3 },
+    });
+    assert.deepEqual(late.snap('b'), source);
+    assert.deepEqual(late.calls.close, []);
+    assert.deepEqual(late.events('blockremove'), []);
+    assert.deepEqual(late.events('wormhole'), []);
+
+    const moved = world();
+    blockToRemove(moved, 5);
+    const oldTarget = moved.dss.wormhole.coreOf('b2');
+    moved.dss.on('unbuild', () => moved.dss.build.move(oldTarget, 2, 3));
+    assert.deepEqual(plain(moved.dss.build.removeBlock('b', oldTarget, { confirm: true })), { ok: false, reason: 'bad_target' });
+    assert.deepEqual(moved.calls.close, []);
+    assert.deepEqual(moved.events('blockremove'), []);
   });
 }
 
@@ -1394,7 +1431,7 @@ const SINGLE_ENTRY = [
     semantic: '几份物品清单按物品相加',
     entry: 'dss.item.sum',
     callers: ['dss.build.refund', 'dss.build.removeBlock', 'dss.build.yieldOut'],
-    raw: /\(\w+\[id\] \|\| 0\) \+ \w+(?:\.\w+)*\[id\]/,
+    raw: /\((?:\w+\[id\] \|\| 0|Object\.hasOwn\(\w+, id\) \? \w+\[id\] : 0)\) \+ \w+(?:\.\w+)*\[id\]/,
     files: DOMAIN_FILES,
     only: ['dss.item.sum'],
     bad: '  pool[id] = (pool[id] || 0) + p.returned[id];',

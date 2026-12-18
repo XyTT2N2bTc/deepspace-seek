@@ -269,7 +269,7 @@ dss.item.sum = function (lists) {
   for (const part of lists) {
     for (const id of Object.keys(part)) {
       if (part[id] > 0) {
-        out[id] = (out[id] || 0) + part[id];
+        out[id] = (Object.hasOwn(out, id) ? out[id] : 0) + part[id];
       }
     }
   }
@@ -310,7 +310,7 @@ dss.item.contents = function (c) {
   const out = {};
   for (const it of c.items) {
     if (it) {
-      out[it.id] = (out[it.id] || 0) + it.n;
+      out[it.id] = (Object.hasOwn(out, it.id) ? out[it.id] : 0) + it.n;
     }
   }
   return out;
@@ -324,6 +324,7 @@ dss.item.contents = function (c) {
  */
 dss.item.has = function (c, demand) {
   const list = dss.item.demand(demand);
+  dss.item.check(c);
   return Object.keys(list).every((id) => dss.item.count(c, id) >= list[id]);
 };
 

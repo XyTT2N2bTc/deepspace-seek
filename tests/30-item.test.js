@@ -103,6 +103,8 @@ scenario('@P0', '需求单检查与扣除', () => {
   assert.equal(dss.item.take(c, { ore: 3, metal: 3 }), false);
   assert.deepEqual(plain(c), before);
   assert.equal(dss.item.take(c, { ore: 3, metal: 2 }), true);
+  assert.throws(() => dss.item.has(null, {}), { name: 'TypeError' });
+  assert.throws(() => dss.item.take(null, {}), { name: 'TypeError' });
   assert.deepEqual(plain(dss.item.contents(c)), { ore: 2 });
 });
 

@@ -54,6 +54,11 @@ scenario('@P0', '虫洞运输唯一入口的检查顺序与全有或全无', () 
   assert.deepEqual(plain(send(src, dst, { ore: 1, metal: undefined }, { purpose: 'x' })), { ok: true, freight: 2 });
   assert.deepEqual(plain(dss.item.contents(c2)), {});
   assert.equal(dss.item.count(fx.core('b'), 'ore'), 1);
+  dss.item.register('constructor', { stack: 2 });
+  dss.cfg.energyItem = 'constructor';
+  dss.item.add(c2, 'constructor', 2);
+  assert.deepEqual(plain(send(src, { block: 'b' }, {}, { purpose: 'x' })), { ok: true, freight: 2 });
+  assert.equal(dss.item.count(c2, 'constructor'), 0);
 });
 
 scenario('@P0', '每个已开区块恰有一座虫洞核心且不可拆毁的建筑不能单独拆', () => {

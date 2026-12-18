@@ -641,7 +641,7 @@ dss.build.remove = function (addr, opts) {
   /** @type {Record<string, number>} */
   const returned = {};
   for (const id of Object.keys(returns)) {
-    const n = returns[id] - (destroyed[id] || 0);
+    const n = returns[id] - (Object.hasOwn(destroyed, id) ? destroyed[id] : 0);
     if (n > 0) {
       returned[id] = n;
     }
@@ -1034,9 +1034,11 @@ dss.build.removeBlock = function (block, to, opts) {
   const slots = Object.keys(pool).reduce((n, id) => n + Math.ceil(pool[id] / dss.item.stackOf(id)), 0);
   const src = { block, c: dss.item.container(slots) };
   dss.item.addMany(src.c, pool);
+  // send 用核心地址报错，整块拆除对外统一报 bad_target。
+  const rejection = (result) => result.reason === 'target_not_core' ? { ok: false, reason: 'bad_target' } : result;
   const dry = dss.wormhole.send(src, to, items, { purpose: 'unbuild_block', dryRun: true });
   if (!dry.ok) {
-    return dry.reason === 'no_room' ? { ok: false, reason: 'no_room', overflow: dry.overflow } : { ok: false, reason: dry.reason };
+    return rejection(dry);
   }
   if (!(opts && opts.confirm)) {
     const buildings = parts.map((p) => ({ x: p.x, y: p.y, type: p.type }));
@@ -1045,8 +1047,13 @@ dss.build.removeBlock = function (block, to, opts) {
   for (const p of parts) {
     dss.emit('unbuild', { block, x: p.x, y: p.y, type: p.type, returned: p.returned, destroyed: {}, via: 'block' });
   }
-  dss.wormhole.send(src, to, items, { purpose: 'unbuild_block' });
-  dss.place.close(block);
+  const sent = dss.wormhole.send(src, to, items, { purpose: 'unbuild_block' });
+  if (!sent.ok) {
+    return rejection(sent);
+  }
+  if (!dss.place.close(block)) {
+    throw new Error('[dss.build] 物品已送达，但来源区块关闭失败：' + block);
+  }
   dss.emit('blockremove', { block, to: to.block, items, freight });
   return { ok: true, items, freight };
 };

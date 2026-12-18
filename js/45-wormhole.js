@@ -145,7 +145,7 @@ dss.wormhole.send = function (src, dst, items, opts) {
   }
   const energy = dss.cfg.energyItem;
   const freight = dss.wormhole.freight(src.block, dst.block);
-  const pay = { ...list, [energy]: (list[energy] || 0) + freight };
+  const pay = { ...list, [energy]: (Object.hasOwn(list, energy) ? list[energy] : 0) + freight };
   if (!dss.item.has(from, pay)) {
     return { ok: false, reason: 'freight' };
   }
