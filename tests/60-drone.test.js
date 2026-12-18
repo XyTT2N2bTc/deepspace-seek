@@ -514,11 +514,14 @@ describe('@P0', () => {
     assert.equal(dss.task.known('bad_settle'), false);
 
     dss.task.register('probe', { done: () => true });
+    const mine = [6, 1];
     const id = dss.task.add('b', {
       kind: 'probe',
-      at: [6, 1],
+      at: mine,
       days: 3,
     });
+    // 存下的 at 是自己的一份：调用方事后改数组不影响任务
+    mine[0] = 99;
     assert.equal(id, 'task_1');
     assert.deepEqual(plain(w.tree.b.tasks.task_1), {
       kind: 'probe',
@@ -1465,7 +1468,12 @@ describe('@P1', () => {
     dss.cfg.maintainDaysPercent = 50;
     assert.equal(dss.drone.maintainDays({ block: 'b', x: 7, y: 2 }), 3);
     assert.deepEqual(w.calls.buildDays, [['b', 'smelter', 6, 1]]);
+    // 先乘后除：100 天的 7% 恰为 7（写成乘 0.07 会得 7.000000000000001 再进成 8）
+    dss.cfg.maintainDaysPercent = 7;
+    assert.equal(daysFor(100), 7);
     dss.cfg.maintainDaysPercent = 10;
+    // 工期读作 0 时也至少 1 天
+    assert.equal(daysFor(0), 1);
     throwsName(() => dss.drone.maintainDays({ block: 'b', x: 40, y: 40 }), 'Error');
     w.put('b', 'ghost_t', 30, 30);
     throwsName(() => dss.drone.maintainDays({ block: 'b', x: 30, y: 30 }), 'Error');
@@ -1947,12 +1955,14 @@ describe('@P2', () => {
         metal: 2,
       },
     };
+    const to = [5, 5];
     dss.emit('buildmove', {
       block: 'b',
       type: 'core_t',
       from: [9, 9],
-      to: [5, 5],
+      to,
     });
+    to[0] = 99;
     const at = (block, id) => plain(dss.task.get(block, id).at);
     assert.deepEqual(at('b', build), [5, 5]);
     assert.deepEqual(at('b', maintain), [6, 1]);
