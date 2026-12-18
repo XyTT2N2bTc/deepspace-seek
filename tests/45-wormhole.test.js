@@ -54,6 +54,11 @@ scenario('@P0', '虫洞运输唯一入口的检查顺序与全有或全无', () 
   assert.deepEqual(plain(send(src, dst, { ore: 1, metal: undefined }, { purpose: 'x' })), { ok: true, freight: 2 });
   assert.deepEqual(plain(dss.item.contents(c2)), {});
   assert.equal(dss.item.count(fx.core('b'), 'ore'), 1);
+  dss.item.register('constructor', { stack: 2 });
+  dss.cfg.energyItem = 'constructor';
+  dss.item.add(c2, 'constructor', 2);
+  assert.deepEqual(plain(send(src, { block: 'b' }, {}, { purpose: 'x' })), { ok: true, freight: 2 });
+  assert.equal(dss.item.count(c2, 'constructor'), 0);
 });
 
 scenario('@P0', '每个已开区块恰有一座虫洞核心且不可拆毁的建筑不能单独拆', () => {
@@ -78,6 +83,11 @@ scenario('@P0', '每个已开区块恰有一座虫洞核心且不可拆毁的建
   assert.deepEqual(plain(dss.build.remove(at('b', 20, 20))), { ok: false, reason: 'no_building' });
   assert.deepEqual(fx.events('unbuild'), []);
   assert.equal(dss.place.node('a'), undefined);
+  assert.equal(dss.wormhole.isCore(at('b', 20, 20)), false);
+  dss.build.set('seg_t', 'core', 0);
+  assert.equal(dss.wormhole.isCore(at('b', 4, 0)), false);
+  assert.equal(dss.build.move(at('b', 9, 9), 8, 7).ok, true);
+  assert.deepEqual(plain(dss.wormhole.coreOf('b')), { block: 'b', x: 8, y: 7 });
 });
 
 scenario('@P0', '跨区块运费按地点树跳数', () => {

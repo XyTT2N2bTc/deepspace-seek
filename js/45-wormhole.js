@@ -1,7 +1,7 @@
 // @ts-check
 // [模块职责] 块 D 虫洞核心与虫洞运输，加载序号 8：找区块的虫洞核心、算跨区块运费、虫洞运输的唯一入口 send。
 // [公开接口]
-//   dss.wormhole.isCore(addr)、coreOf(block)、cores()
+//   dss.wormhole.isCoreType(type)（判断「是不是核心」只此一处）、isCore(addr)、coresIn(filter)（枚举核心只此一处）、coreOf(block)、cores()
 //   dss.wormhole.hops(fromBlock, toBlock)、freight(fromBlock, toBlock)
 //   dss.wormhole.send(src, dst, items, opts)
 //   cfg 键：freightBase、freightPerHop
@@ -24,13 +24,31 @@ dss.cfg.freightBase = 1; // 跨区块运费的起步价（能量块个数）〔�
 dss.cfg.freightPerHop = 1; // 每多一跳加收的能量块个数〔待定〕
 
 /**
+ * 这个建筑类型是不是虫洞核心（定义里 core 为 true）。类型未登记的不算。本文件判断「是不是核心」只此一处。
+ * @param {string} type 建筑类型 ID
+ * @returns {boolean}
+ */
+dss.wormhole.isCoreType = function (type) {
+  return dss.build.field(type, 'core') === true;
+};
+
+/**
  * 该地址上是不是一座虫洞核心（含核心工地）。类型未登记的建筑不算。
  * @param {{ block: string, x: number, y: number }} addr 建筑任一占格
  * @returns {boolean}
  */
 dss.wormhole.isCore = function (addr) {
   const g = dss.build.get(addr);
-  return g !== null && dss.build.field(g.type, 'core') === true;
+  return g !== null && dss.wormhole.isCoreType(g.type);
+};
+
+/**
+ * 列出虫洞核心（含核心工地）的左上角地址，按 dss.build.list 的顺序；coreOf 与 cores 共用，枚举核心只此一处。不 touch。
+ * @param {{ block?: string }} [filter] 原样传给 dss.build.list；省略＝全部区块
+ * @returns {Array<{ block: string, x: number, y: number }>}
+ */
+dss.wormhole.coresIn = function (filter) {
+  return dss.build.list(filter).filter((e) => dss.wormhole.isCoreType(e.type)).map((e) => ({ block: e.block, x: e.x, y: e.y }));
 };
 
 /**
@@ -39,12 +57,7 @@ dss.wormhole.isCore = function (addr) {
  * @returns {{ block: string, x: number, y: number } | null} 左上角地址；没有为 null
  */
 dss.wormhole.coreOf = function (block) {
-  for (const e of dss.build.list({ block })) {
-    if (dss.build.field(e.type, 'core') === true) {
-      return { block: e.block, x: e.x, y: e.y };
-    }
-  }
-  return null;
+  return dss.wormhole.coresIn({ block })[0] || null;
 };
 
 /**
@@ -52,7 +65,7 @@ dss.wormhole.coreOf = function (block) {
  * @returns {Array<{ block: string, x: number, y: number }>}
  */
 dss.wormhole.cores = function () {
-  return dss.build.list().filter((e) => dss.build.field(e.type, 'core') === true).map((e) => ({ block: e.block, x: e.x, y: e.y }));
+  return dss.wormhole.coresIn();
 };
 
 /**
@@ -132,7 +145,7 @@ dss.wormhole.send = function (src, dst, items, opts) {
   }
   const energy = dss.cfg.energyItem;
   const freight = dss.wormhole.freight(src.block, dst.block);
-  const pay = { ...list, [energy]: (list[energy] || 0) + freight };
+  const pay = { ...list, [energy]: (Object.hasOwn(list, energy) ? list[energy] : 0) + freight };
   if (!dss.item.has(from, pay)) {
     return { ok: false, reason: 'freight' };
   }

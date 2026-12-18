@@ -3,7 +3,7 @@
 // [公开接口]
 //   dss.item.register(id, def)、get(id)、known(id)、ids()、set(id, 点路径, 值)（登记表；known 就是登记表的 has，改名避开需求单的 has）
 //   dss.item.container(slots)、count(c, id)、space(c, id)、stackOf(id)、add(c, id, n)、remove(c, id, n)
-//   dss.item.demand(list)（需求单规范化）、addMany(c, items, opts)、contents(c)、has(c, demand)、take(c, demand)
+//   dss.item.demand(list)（需求单规范化）、sum(lists)（几份清单相加）、addMany(c, items, opts)、contents(c)、has(c, demand)、take(c, demand)
 //   cfg 键：stackMax、energyItem、cargoDroneItem、workDroneItem、energyPerBlock、unpackYield
 //   事件：无（容器操作不发事件，由需要可见结果的调用方发）
 // [覆盖与扩展点] 后人怎么扩展本文件：
@@ -258,6 +258,25 @@ dss.item.demand = function (list) {
 };
 
 /**
+ * 把几份物品清单按物品 ID 相加（返还清单、按格产出、拆区块的汇总池都经它；清单相加只此一处）。
+ * 只收个数大于 0 的项；键序为各清单里首次出现的顺序。入参须已是规范化的清单（见 demand），本函数不校验。
+ * @param {Array<Record<string, number>>} lists
+ * @returns {Record<string, number>} 新对象；全空为 {}
+ */
+dss.item.sum = function (lists) {
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const part of lists) {
+    for (const id of Object.keys(part)) {
+      if (part[id] > 0) {
+        out[id] = (Object.hasOwn(out, id) ? out[id] : 0) + part[id];
+      }
+    }
+  }
+  return out;
+};
+
+/**
  * 一次放入多种物品（按 items 键序逐种 add）。dryRun 为真时在拷贝上演算，不改 c。
  * @param {{ slots: number, items: Array<{ id: string, n: number } | null> }} c
  * @param {Record<string, number | undefined>} items 遵需求单规范（见 demand）
@@ -291,7 +310,7 @@ dss.item.contents = function (c) {
   const out = {};
   for (const it of c.items) {
     if (it) {
-      out[it.id] = (out[it.id] || 0) + it.n;
+      out[it.id] = (Object.hasOwn(out, it.id) ? out[it.id] : 0) + it.n;
     }
   }
   return out;
@@ -305,6 +324,7 @@ dss.item.contents = function (c) {
  */
 dss.item.has = function (c, demand) {
   const list = dss.item.demand(demand);
+  dss.item.check(c);
   return Object.keys(list).every((id) => dss.item.count(c, id) >= list[id]);
 };
 
@@ -315,10 +335,10 @@ dss.item.has = function (c, demand) {
  * @returns {boolean} 有一项不够返回 false 且不改容器
  */
 dss.item.take = function (c, demand) {
-  if (!dss.item.has(c, demand)) {
+  const list = dss.item.demand(demand);
+  if (!dss.item.has(c, list)) {
     return false;
   }
-  const list = dss.item.demand(demand);
   for (const id of Object.keys(list)) {
     dss.item.remove(c, id, list[id]);
   }
