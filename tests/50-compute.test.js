@@ -1,6 +1,7 @@
 // @ts-check
 // [模块职责] 块 B 算力 js/50-compute.js 的单测；载入 00-core、10-time、50-compute，dss.build 用替身（final/interfaces.md §17）。
 // [公开接口] 无（node --test 直接运行）；行为测试的 test 名＝tmp/plan/acceptance/B.feature 的 Scenario 标题；
+//   另有一个不在 B.feature 里的行为测试「读算力存档时不合用的值按 0 读且不抛」（独立审查 F3，协调者派工备注 7）；
 //   另有两个读源码的结构测试：邻接表「算力模块同一语义只走一条路径」与依赖检查「50-compute.js 只依赖核心、自身模块与建筑的三个读入口」。
 // [覆盖与扩展点] 算力行为变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
 //   给 js/50-compute.js 加新路径（新函数读写两根条、读建筑、发事件）时，先在下面的 PATHS 表里加一行或加一个入口名，否则邻接表测试判红。
@@ -205,6 +206,13 @@ test('花 token 不够时挪用基础消耗直到用尽', () => {
   throwsNamed(() => dss.compute.spend(Infinity, 'x'), 'RangeError');
   throwsNamed(() => dss.compute.spend(1), 'TypeError');
   assert.equal(dss.compute.spent(), 10);
+
+  // 容量读不出数（建筑字段配错，汇总成 NaN）时拒绝，不得当成「够花」放行（§6：spent + n <= capacity() 时才扣）
+  const broken = setup(NaN, 3);
+  const none = record(broken.dss, ['computespend']);
+  assert.equal(broken.dss.compute.spend(1, 'build'), false);
+  assert.equal(broken.dss.compute.spent(), 0);
+  assert.equal(none.length, 0);
 });
 
 test('预支下月算力且预支超过下月可用被拒', () => {
@@ -237,6 +245,13 @@ test('预支下月算力且预支超过下月可用被拒', () => {
   zero.stub.rows[1].fields.load = 9;
   assert.equal(zero.dss.compute.plan(1, 'job'), false);
   assert.deepEqual(stub.badFieldReads, []);
+
+  // 下月可用读不出数（建筑字段配错，汇总成 NaN）时拒绝，不得当成「够用」放行（§6：planned + n <= 下月可用 时才记）
+  const broken = setup(NaN, 3);
+  const none = record(broken.dss, ['computeplan']);
+  assert.equal(broken.dss.compute.plan(1, 'job'), false);
+  assert.equal(broken.dss.compute.planned(), 0);
+  assert.equal(none.length, 0);
 });
 
 test('月初先发透支事件再把预支转为本月已花', () => {
@@ -301,6 +316,43 @@ test('算力存档存本月已花与下月已预支', () => {
   // 存档提供者按登记顺序读写：time 先于 compute
   const ids = plain(b.dss.save.ids());
   assert.ok(ids.indexOf('time') >= 0 && ids.indexOf('time') < ids.indexOf('compute'));
+  // 合用的存档（含缺键、两根条为 0）读入不告警
+  provider.load({ spent: 0, planned: 0 });
+  provider.load({});
+  assert.equal(b.logs.warn.length, 0);
+});
+
+// 防的真实失败：独立审查 F3（compute 读档把负数、字符串原样收下：spent 为 -5 时凭空多出 5 点算力，spent 为 '5' 时 spend 变成字符串拼接；
+// 协调者派工备注 7：畸形存档设防并 warnOnce，不抛）。
+test('读算力存档时不合用的值按 0 读且不抛', () => {
+  for (const bad of [-5, '5', NaN, Infinity, null, true]) {
+    const { dss, logs } = setup(10, 3);
+    const provider = dss.save.get('compute');
+    provider.load({ spent: bad, planned: 2 });
+    assert.deepEqual(plain(provider.save()), { spent: 0, planned: 2 }, String(bad));
+    assert.equal(dss.compute.tokens(), 7, String(bad));
+    assert.deepEqual(Object.keys(dss.warnedKeys), ['compute:load:spent'], String(bad));
+    provider.load({ spent: 3, planned: bad });
+    assert.deepEqual(plain(provider.save()), { spent: 3, planned: 0 }, String(bad));
+    assert.deepEqual(Object.keys(dss.warnedKeys).sort(), ['compute:load:planned', 'compute:load:spent'], String(bad));
+    // 同一个键只告警一次，消息带模块前缀
+    provider.load({ spent: bad, planned: bad });
+    assert.equal(logs.warn.length, 2, String(bad));
+    assert.ok(logs.warn.every((w) => String(w[0]).startsWith('[dss.compute] ')), String(logs.warn[0][0]));
+    // 读完照常能花
+    assert.equal(dss.compute.spend(10, 'build'), true, String(bad));
+    assert.equal(dss.compute.spent(), 10, String(bad));
+  }
+  // 整份 compute 不是对象：按新开局读，告警一次
+  for (const data of [null, 7, 'x']) {
+    const { dss, logs } = setup(10, 3);
+    const provider = dss.save.get('compute');
+    provider.load({ spent: 4, planned: 6 });
+    provider.load(data);
+    assert.deepEqual(plain(provider.save()), { spent: 0, planned: 0 }, String(data));
+    assert.deepEqual(Object.keys(dss.warnedKeys), ['compute:load'], String(data));
+    assert.equal(logs.warn.length, 1, String(data));
+  }
 });
 
 test('算力模块同一语义只走一条路径', () => {
@@ -330,6 +382,6 @@ test('50-compute.js 只依赖核心、自身模块与建筑的三个读入口', 
       usedBuild.add(m[1]);
     }
   }
-  assert.deepEqual(Array.from(used).sort(), ['build', 'compute', 'emit', 'on', 'save']);
+  assert.deepEqual(Array.from(used).sort(), ['build', 'compute', 'emit', 'on', 'save', 'warnOnce']);
   assert.deepEqual(Array.from(usedBuild).sort(), ['field', 'isWorking', 'list']);
 });

@@ -1,14 +1,15 @@
 // @ts-check
 // [模块职责] 块 B 时间，加载序号 2：游戏内日期（从开局第 0 天起的天数）、历法推算、按天推进并发 day/month/year 事件、速度档与暂停的解锁、time 存档提供者。
 // [公开接口]
-//   状态（都由 dss.time.loadState 写出初值，载入期以 undefined 调一次）：
+//   状态（都由 dss.time.loadState 写出初值，载入期在文件末尾以 undefined 调一次）：
 //         dss.time.day（从开局第 0 天起过了多少天，非负整数，唯一的日期状态）、dss.time.speed（当前速度档下标，指向 dss.cfg.msPerDay）、
 //         dss.time.paused（是否暂停，升级解锁后才可置 true）、dss.time.unlocked（已解锁的速度档下标数组，默认只有 dss.cfg.defaultSpeed）、
 //         dss.time.pauseUnlocked（暂停是否已解锁）、dss.time.acc（update 攒下的不足一天的毫秒零头，不存档）
-//   历法：dss.time.date(day)、dss.time.format(day)、dss.time.checkDays(value, what)
+//   历法：dss.time.date(day)、dss.time.format(day)、dss.time.isDays(value)、dss.time.checkDays(value, what)
 //   推进：dss.time.advance(n)、dss.time.update(dtMs)
 //   速度：dss.time.isSpeed(i)、dss.time.unlock(what)、dss.time.isUnlocked(what)、dss.time.setSpeed(i)、dss.time.setPaused(on)、dss.time.emitSpeed()
-//   存档：dss.time.saveState()、dss.time.loadState(data)，登记为存档提供者 'time'
+//   存档：dss.time.saveState()、dss.time.loadState(data)（读档逐字段按当前 cfg 校验，不合用的回落并告警一次，不抛）、
+//         dss.time.loadFallback(data, key, value)，登记为存档提供者 'time'
 //   事件（本文件发出）：day { day, date }、month { day, year, month }、year { day, year }、speed { speed, paused }；订阅 tick { dt }
 //   cfg 键：daysPerMonth、monthsPerYear、startYear、msPerDay（数组，每个速度档一天多少毫秒）、defaultSpeed、maxDaysPerFrame
 // [覆盖与扩展点] 后人怎么扩展本文件：
@@ -16,7 +17,7 @@
 //   - 改行为：重赋值或包裹 dss.time.<函数>，例 dss.time.advance = (old => function (n) { return old.call(this, n); })(dss.time.advance);（内部互调已全部经 dss.time 查找，覆盖即生效）；
 //   - 跟着时间走的逻辑不要改本文件，在自己的文件里 dss.on('day' 或 'month' 或 'year', 处理函数)；同一事件的处理顺序＝脚本加载顺序；
 //   - 「伪暂停」的具体含义留给升级内容棒：本棒只提供受解锁限制的 paused 位，paused 为真时 update 不推进（advance 仍可直接调）；
-//   - 一个语义只有一个入口（tests/10-time.test.js 的邻接表逐条检查）：缺省状态在 loadState、天数校验在 checkDays、速度档下标范围在 isSpeed、
+//   - 一个语义只有一个入口（tests/10-time.test.js 的邻接表逐条检查）：缺省状态与读档校验在 loadState、非负整数判定在 isDays、天数校验在 checkDays、速度档下标范围在 isSpeed、
 //     解锁查询在 isUnlocked、发 speed 事件在 emitSpeed、发 day/month/year 在 advance；要加新路径先改那张表；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
@@ -42,30 +43,58 @@ dss.cfg.maxDaysPerFrame = 3;
  */
 
 /**
- * time 存档提供者的 load，也是全部时间状态的唯一初值来源（本文件载入期以 undefined 调一次）：
- * 装回 dss.time.day、speed、paused、unlocked（拷贝）、pauseUnlocked，并清掉不足一天的零头 acc。
- * 存档值原样装回，不按当前 dss.cfg.msPerDay 校验。
+ * 读档时某个字段缺失或不合用：经 dss.warnOnce('time:load:' + key, …) 告警一次（新开局，即 data 为 undefined 时不告警），返回回落值。
+ * @template T
+ * @param {any} data 传给 loadState 的原值，告警时原样附上
+ * @param {string} key 字段名：'day'、'speed'、'paused'、'unlocked'、'pause'
+ * @param {T} value 回落值
+ * @returns {T} value
+ */
+dss.time.loadFallback = function (data, key, value) {
+  if (data !== undefined) {
+    dss.warnOnce('time:load:' + key, '[dss.time] 存档 time.' + key + ' 缺失或不合用，改用 ' + JSON.stringify(value) + '；存档里的 time：', data);
+  }
+  return value;
+};
+
+/**
+ * time 存档提供者的 load，也是全部时间状态的唯一初值来源（本文件载入期在文件末尾以 undefined 调一次）：
+ * 装回 dss.time.day、speed、paused、unlocked、pauseUnlocked，并清掉不足一天的零头 acc。不抛、不发事件。
+ * 存档值逐字段按当前 dss.cfg 校验，缺失或不合用的字段回落并经 dss.time.loadFallback 告警一次（后人缩短 msPerDay 后读旧档不再每帧抛错）：
+ *   - day：须为非负整数，否则 0；
+ *   - unlocked：须为数组；只留当前 dss.cfg.msPerDay 里有的档，dss.cfg.defaultSpeed 恒在其中（排第一个）；
+ *   - speed：须为已解锁的档；没写回落 dss.cfg.defaultSpeed，其余（越界、未解锁、不是数）回落最高的已解锁档；
+ *   - pause：须为布尔，否则 false；
+ *   - paused：须为布尔，且为真时暂停须已解锁，否则 false。
  * @param {TimeSave | undefined} data
  *   undefined（新开局或存档里没有 time）归 { day: 0, speed: dss.cfg.defaultSpeed, paused: false, unlocked: [dss.cfg.defaultSpeed], pause: false }
  * @returns {void}
  */
 dss.time.loadState = function (data) {
-  const d = data || {
-    day: 0,
-    speed: dss.cfg.defaultSpeed,
-    paused: false,
-    unlocked: [dss.cfg.defaultSpeed],
-    pause: false,
-  };
-  dss.time.day = d.day;
-  dss.time.speed = d.speed;
-  dss.time.paused = d.paused;
-  dss.time.unlocked = d.unlocked.slice();
-  dss.time.pauseUnlocked = d.pause;
+  const d = data !== null && typeof data === 'object' ? data : {};
+  const def = dss.cfg.defaultSpeed;
+  dss.time.day = dss.time.isDays(d.day) ? d.day : dss.time.loadFallback(data, 'day', 0);
+  const saved = Array.isArray(d.unlocked) ? d.unlocked : null;
+  const valid = (saved || []).filter(function (i) {
+    return dss.time.isSpeed(i);
+  });
+  dss.time.unlocked = [def];
+  for (const i of valid) {
+    dss.time.unlock(i);
+  }
+  if (!saved || valid.length < saved.length) {
+    dss.time.loadFallback(data, 'unlocked', dss.time.unlocked.slice());
+  }
+  if (typeof d.speed === 'number' && dss.time.isUnlocked(d.speed)) {
+    dss.time.speed = d.speed;
+  } else {
+    dss.time.speed = dss.time.loadFallback(data, 'speed', d.speed === undefined ? def : Math.max(...dss.time.unlocked));
+  }
+  dss.time.pauseUnlocked = typeof d.pause === 'boolean' ? d.pause : dss.time.loadFallback(data, 'pause', false);
+  const pausedOk = d.paused === false || (d.paused === true && dss.time.pauseUnlocked);
+  dss.time.paused = pausedOk ? d.paused : dss.time.loadFallback(data, 'paused', false);
   dss.time.acc = 0;
 };
-
-dss.time.loadState(undefined);
 
 /**
  * time 存档提供者的 save：取当前时间状态。
@@ -82,13 +111,22 @@ dss.time.saveState = function () {
 };
 
 /**
- * 校验天数参数：须为非负整数，否则 throw RangeError，消息为 '[dss.time] ' + what + '须为非负整数：' + 值。
+ * value 是不是合用的天数（非负整数）。
+ * @param {any} value
+ * @returns {boolean}
+ */
+dss.time.isDays = function (value) {
+  return Number.isInteger(value) && value >= 0;
+};
+
+/**
+ * 校验天数参数：须为非负整数（dss.time.isDays），否则 throw RangeError，消息为 '[dss.time] ' + what + '须为非负整数：' + 值。
  * @param {any} value 待校验的值
  * @param {string} what 这个参数叫什么，如 '天数'、'advance 的天数'
  * @returns {void}
  */
 dss.time.checkDays = function (value, what) {
-  if (!Number.isInteger(value) || value < 0) {
+  if (!dss.time.isDays(value)) {
     throw new RangeError('[dss.time] ' + what + '须为非负整数：' + String(value));
   }
 };
@@ -270,5 +308,7 @@ dss.time.setPaused = function (on) {
   dss.time.emitSpeed();
   return true;
 };
+
+dss.time.loadState(undefined);
 
 dss.save.register('time', { save: function () { return dss.time.saveState(); }, load: function (data) { dss.time.loadState(data); } });

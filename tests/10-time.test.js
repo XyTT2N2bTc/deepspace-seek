@@ -1,6 +1,7 @@
 // @ts-check
 // [模块职责] 块 B 时间 js/10-time.js 的单测；只载入 00-core 与 10-time（final/interfaces.md §17）。
 // [公开接口] 无（node --test 直接运行）；行为测试的 test 名＝tmp/plan/acceptance/B.feature 的 Scenario 标题；
+//   另有一个不在 B.feature 里的行为测试「读时间存档时按当前 cfg 校正且缺字段或畸形存档不抛」（独立审查 F1、F3，协调者派工备注 7）；
 //   另有两个读源码的结构测试：邻接表「时间模块同一语义只走一条路径」与依赖检查「10-time.js 只依赖核心与自身模块」。
 // [覆盖与扩展点] 时间行为变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
 //   给 js/10-time.js 加新路径（新函数读写状态、发事件、读 cfg）时，先在下面的 PATHS 表里加一行或加一个入口名，否则邻接表测试判红。
@@ -59,7 +60,7 @@ const PATHS = [
   ['换掉 unlocked 数组', /dss\.time\.unlocked\s*=(?!=)/, ['loadState']],
   ['写 pauseUnlocked：解锁或整体装回', /dss\.time\.pauseUnlocked\s*=(?!=)/, ['loadState', 'unlock']],
   ['天数须为非负整数的校验', /须为非负整数/, ['checkDays']],
-  ['整数判定只在两个校验入口', /Number\.isInteger\(/, ['checkDays', 'isSpeed']],
+  ['整数判定只在两个判定入口', /Number\.isInteger\(/, ['isDays', 'isSpeed']],
   ['天数换算年月日', /cfg\.(daysPerMonth|monthsPerYear|startYear)\b(?!\s*=(?!=))/, ['date']],
   ['发 day、month、year 事件', /emit\('(day|month|year)'/, ['advance']],
   ['按毫秒攒天与单帧上限', /cfg\.(msPerDay\[|maxDaysPerFrame\b(?!\s*=(?!=)))/, ['update']],
@@ -71,7 +72,7 @@ const PATHS = [
 /**
  * 断言 fn 抛出指定名字的错误且消息带 [dss.time] 前缀（vm 上下文里的错误类与本上下文不同，按 name 判）。
  * @param {() => any} fn
- * @param {string} name 'RangeError' 或 'TypeError'
+ * @param {string} name 'RangeError'、'TypeError' 或 'Error'
  */
 function throwsNamed(fn, name) {
   assert.throws(fn, (err) => {
@@ -79,6 +80,27 @@ function throwsNamed(fn, name) {
     assert.ok(String(err.message).startsWith('[dss.time] '), String(err.message));
     return true;
   });
+}
+
+/**
+ * 在新上下文里按 cfg 读一份 time 存档，取读完后的状态与告警。
+ * @param {any} data 传给 time 提供者 load 的值
+ * @param {{ msPerDay?: number[], defaultSpeed?: number }} [cfg] 读档前改的 cfg 键
+ * @returns {{ state: any, keys: string[], warns: any[][], dss: any, logs: { warn: any[][], error: any[][] } }}
+ *   state＝读完后提供者 save() 的值；keys＝告警过的 warnOnce 键（排序）；warns＝console.warn 的各次参数
+ */
+function readSave(data, cfg) {
+  const { dss, logs } = loadTime();
+  Object.assign(dss.cfg, cfg || {});
+  const provider = dss.save.get('time');
+  provider.load(data);
+  return {
+    state: plain(provider.save()),
+    keys: Object.keys(dss.warnedKeys).sort(),
+    warns: logs.warn,
+    dss,
+    logs,
+  };
 }
 
 /**
@@ -227,14 +249,21 @@ test('时间存档往返并在新开局归零', () => {
   const saved = plain(a.dss.save.get('time').save());
   assert.deepEqual(saved, { day: 45, speed: 1, paused: true, unlocked: [0, 1], pause: true });
 
+  // 新上下文与存档时同配置（两个速度档）；配置缩短后的读档见下一个测试
   const b = loadTime();
+  b.dss.cfg.msPerDay = [30000, 10000];
   const provider = b.dss.save.get('time');
+  const got = record(b.dss, ['speed', 'day']);
   provider.load(saved);
   assert.equal(b.dss.time.day, 45);
   assert.equal(b.dss.time.speed, 1);
   assert.equal(b.dss.time.paused, true);
   assert.equal(b.dss.time.isUnlocked(1), true);
   assert.equal(b.dss.time.isUnlocked('pause'), true);
+  assert.deepEqual(plain(provider.save()), { day: 45, speed: 1, paused: true, unlocked: [0, 1], pause: true });
+  // 合用的存档读入不告警、不发事件
+  assert.equal(b.logs.warn.length, 0);
+  assert.equal(got.length, 0);
   // 读档得到的是拷贝：改存档对象不影响运行期
   saved.unlocked.length = 0;
   assert.equal(b.dss.time.isUnlocked(1), true);
@@ -253,6 +282,100 @@ test('时间存档往返并在新开局归零', () => {
   b.dss.time.update(999);
   provider.load(undefined);
   assert.equal(b.dss.time.update(1), 0);
+  // 新开局不告警；缺省档不是 0 时新开局选中并解锁的是缺省档
+  assert.equal(b.logs.warn.length, 0);
+  const c = readSave(undefined, { msPerDay: [30000, 10000], defaultSpeed: 1 });
+  assert.deepEqual(c.state, { day: 0, speed: 1, paused: false, unlocked: [1], pause: false });
+  assert.equal(c.warns.length, 0);
+});
+
+// 防的真实失败：独立审查 F1（后人缩短 cfg.msPerDay 后读旧档，update 每帧抛错、时间冻结；出处 tmp/dispatch/followups.md 第 2 条，协调者自裁）
+// 与 F3（缺字段的存档在读档时抛 TypeError 打断启动；协调者派工备注 7：缺字段回落缺省并 warnOnce，不抛）。
+test('读时间存档时按当前 cfg 校正且缺字段或畸形存档不抛', () => {
+  const three = { msPerDay: [30000, 10000, 3000] };
+  const ok = { day: 45, speed: 0, paused: false, unlocked: [0], pause: false };
+
+  // F1：存档选的是速度档 1，当前配置只剩档 0 → 档 1 从已解锁里去掉，速度回落到最高的已解锁档，各告警一次
+  const cut = readSave({ day: 45, speed: 1, paused: false, unlocked: [0, 1], pause: false });
+  assert.deepEqual(cut.state, ok);
+  assert.deepEqual(cut.keys, ['time:load:speed', 'time:load:unlocked']);
+  assert.equal(cut.warns.length, 2);
+  assert.ok(cut.warns.every((w) => String(w[0]).startsWith('[dss.time] ')), String(cut.warns[0][0]));
+  // 读完时间照常走：tick 不再每帧报错
+  cut.dss.emit('tick', { dt: 30000 });
+  assert.equal(cut.dss.time.day, 46);
+  assert.equal(cut.logs.error.length, 0);
+  // 同一个键再读一遍不重复告警
+  cut.dss.save.get('time').load({ day: 45, speed: 1, paused: false, unlocked: [0, 1], pause: false });
+  assert.equal(cut.warns.length, 2);
+
+  // 越界的速度回落到「最高」的已解锁档：不是缺省档，也不是数组里最后一个
+  const high = readSave({ day: 1, speed: 3, paused: false, unlocked: [0, 2, 1, 3], pause: false }, three);
+  assert.deepEqual(high.state, { day: 1, speed: 2, paused: false, unlocked: [0, 2, 1], pause: false });
+  assert.deepEqual(high.keys, ['time:load:speed', 'time:load:unlocked']);
+  // 范围内但没解锁的速度同样回落；已解锁表本身合用就不为它告警
+  const locked = readSave({ day: 1, speed: 1, paused: false, unlocked: [0, 2], pause: false }, three);
+  assert.deepEqual(locked.state, { day: 1, speed: 2, paused: false, unlocked: [0, 2], pause: false });
+  assert.deepEqual(locked.keys, ['time:load:speed']);
+  // 速度不是数（哪怕恰好是已解锁的 'pause'）也回落
+  const word = readSave({ day: 1, speed: 'pause', paused: false, unlocked: [0, 1], pause: true }, three);
+  assert.deepEqual(word.state, { day: 1, speed: 1, paused: false, unlocked: [0, 1], pause: true });
+  assert.deepEqual(word.keys, ['time:load:speed']);
+  // 没写速度回落缺省档，不是最高档
+  const noSpeed = readSave({ day: 1, paused: false, unlocked: [0, 2], pause: false }, three);
+  assert.deepEqual(noSpeed.state, { day: 1, speed: 0, paused: false, unlocked: [0, 2], pause: false });
+  assert.deepEqual(noSpeed.keys, ['time:load:speed']);
+
+  // 已解锁表：不是下标的项（负数、小数、'pause'、越界）去掉并告警；重复的并掉、缺省档补上都不算毛病
+  const junk = readSave({ day: 1, speed: 1, paused: false, unlocked: [1, -1, 1.5, 'pause', 9], pause: false }, three);
+  assert.deepEqual(junk.state, { day: 1, speed: 1, paused: false, unlocked: [0, 1], pause: false });
+  assert.deepEqual(junk.keys, ['time:load:unlocked']);
+  const dup = readSave({ day: 1, speed: 1, paused: false, unlocked: [1, 1, 2], pause: false }, three);
+  assert.deepEqual(dup.state, { day: 1, speed: 1, paused: false, unlocked: [0, 1, 2], pause: false });
+  assert.deepEqual(dup.keys, []);
+  // 缺省档不是 0 时，补上的是缺省档
+  const other = readSave({ day: 2, speed: 0, paused: false, unlocked: [0], pause: false }, { msPerDay: [30000, 10000], defaultSpeed: 1 });
+  assert.deepEqual(other.state, { day: 2, speed: 0, paused: false, unlocked: [1, 0], pause: false });
+  assert.deepEqual(other.keys, []);
+  const notList = readSave({ day: 1, speed: 0, paused: false, unlocked: 'all', pause: false }, three);
+  assert.deepEqual(notList.state, { day: 1, speed: 0, paused: false, unlocked: [0], pause: false });
+  assert.deepEqual(notList.keys, ['time:load:unlocked']);
+
+  // 天数：只收非负整数（0 合用）
+  assert.deepEqual(readSave({ day: 0, speed: 0, paused: false, unlocked: [0], pause: false }).keys, []);
+  for (const day of [-1, 1.5, '3', null]) {
+    const bad = readSave({ day, speed: 0, paused: false, unlocked: [0], pause: false });
+    assert.deepEqual(bad.state, { day: 0, speed: 0, paused: false, unlocked: [0], pause: false }, String(day));
+    assert.deepEqual(bad.keys, ['time:load:day'], String(day));
+  }
+
+  // 暂停：暂停没解锁的存档不能读成暂停着（否则没有恢复按钮，时间永远不走）；两个键都只收布尔
+  const stuck = readSave({ day: 1, speed: 0, paused: true, unlocked: [0], pause: false });
+  assert.deepEqual(stuck.state, { day: 1, speed: 0, paused: false, unlocked: [0], pause: false });
+  assert.deepEqual(stuck.keys, ['time:load:paused']);
+  const pausedWord = readSave({ day: 1, speed: 0, paused: 'yes', unlocked: [0], pause: true });
+  assert.deepEqual(pausedWord.state, { day: 1, speed: 0, paused: false, unlocked: [0], pause: true });
+  assert.deepEqual(pausedWord.keys, ['time:load:paused']);
+  const pauseNum = readSave({ day: 1, speed: 0, paused: true, unlocked: [0], pause: 1 });
+  assert.deepEqual(pauseNum.state, { day: 1, speed: 0, paused: false, unlocked: [0], pause: false });
+  assert.deepEqual(pauseNum.keys, ['time:load:pause', 'time:load:paused']);
+
+  // F3：缺字段（含全缺）与根本不是对象的存档都不抛，按新开局的值读，每个字段告警一次
+  const fresh = { day: 0, speed: 0, paused: false, unlocked: [0], pause: false };
+  const all = ['time:load:day', 'time:load:pause', 'time:load:paused', 'time:load:speed', 'time:load:unlocked'];
+  for (const data of [{}, null, 7, 'x', []]) {
+    const bad = readSave(data);
+    assert.deepEqual(bad.state, fresh, JSON.stringify(data));
+    assert.deepEqual(bad.keys, all, JSON.stringify(data));
+    assert.equal(bad.warns.length, 5, JSON.stringify(data));
+  }
+  const part = readSave({ day: 5 });
+  assert.deepEqual(part.state, { day: 5, speed: 0, paused: false, unlocked: [0], pause: false });
+  assert.deepEqual(part.keys, all.filter((k) => k !== 'time:load:day'));
+  // 告警里带着回落后的值与存档原值，便于排查
+  const dayWarn = readSave({ day: -1, speed: 0, paused: false, unlocked: [0], pause: false }).warns[0];
+  assert.ok(String(dayWarn[0]).includes('time.day') && String(dayWarn[0]).includes('改用 0'), String(dayWarn[0]));
+  assert.deepEqual(plain(dayWarn[1]), { day: -1, speed: 0, paused: false, unlocked: [0], pause: false });
 });
 
 test('时间模块同一语义只走一条路径', () => {
@@ -277,5 +400,5 @@ test('10-time.js 只依赖核心与自身模块', () => {
       used.add(m[1]);
     }
   }
-  assert.deepEqual(Array.from(used).sort(), ['cfg', 'emit', 'on', 'save', 'time']);
+  assert.deepEqual(Array.from(used).sort(), ['cfg', 'emit', 'on', 'save', 'time', 'warnOnce']);
 });
