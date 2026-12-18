@@ -3,6 +3,7 @@
 // [公开接口]
 //   dss.cfg（对象）；cfg 键 maxFrameMs（单帧 dt 上限毫秒）
 //   dss.registry(name, defaults, opts) → 登记表 { name, register, get, has, ids, all, set }
+//   dss.setOwn(obj, key, value)（写自有键的唯一入口；键名 __proto__ 也写成自有数据属性）
 //   dss.on(name, fn)、dss.off(name, fn)、dss.emit(name, payload)
 //   dss.uid(prefix)、dss.uidCount（计数器，存于存档 global.core.uid，由 js/90-save.js 读写）
 //   dss.warnOnce(key, ...msg)、dss.warnedKeys（本次运行已告警的键）
@@ -28,6 +29,21 @@ dss.booted = false;
 
 /** snake_case 的 ID 文法：登记 ID、uid 前缀共用。 */
 dss.idPattern = /^[a-z][a-z0-9_]*$/;
+
+/**
+ * 给对象写一个自有键（登记表合并与 set 写键的唯一入口）。键名为 '__proto__' 时写成自有数据属性，不改对象的原型；其余键普通赋值。
+ * @param {any} obj
+ * @param {string} key
+ * @param {any} value
+ * @returns {void}
+ */
+dss.setOwn = function (obj, key, value) {
+  if (key === '__proto__') {
+    Object.defineProperty(obj, key, { value, writable: true, enumerable: true, configurable: true });
+  } else {
+    obj[key] = value;
+  }
+};
 
 /**
  * 新建一张登记表。各模块的 register/get/has/ids/set 都由它提供。
@@ -57,7 +73,7 @@ dss.registry = function (name, defaults, opts) {
       const merged = { ...base };
       for (const k of Object.keys(def)) {
         if (def[k] !== undefined) {
-          merged[k] = def[k];
+          dss.setOwn(merged, k, def[k]);
         }
       }
       merged.id = id;
@@ -100,10 +116,10 @@ dss.registry = function (name, defaults, opts) {
         const cur = obj[k];
         if (cur === null || typeof cur !== 'object') {
           missing = true;
-          obj[k] = {};
+          dss.setOwn(obj, k, {});
         } else {
           // 写时复制：中间层对象可能与缺省或调用方字面量共享，先浅拷贝再写
-          obj[k] = Array.isArray(cur) ? cur.slice() : { ...cur };
+          dss.setOwn(obj, k, Array.isArray(cur) ? cur.slice() : { ...cur });
         }
         obj = obj[k];
       }
@@ -114,7 +130,7 @@ dss.registry = function (name, defaults, opts) {
       if (missing) {
         console.warn(prefix + 'set 的键在定义里没有，照写：' + id + ' ' + path);
       }
-      obj[last] = value;
+      dss.setOwn(obj, last, value);
       if (opts && typeof opts.onSet === 'function') {
         opts.onSet(id);
       }
@@ -122,8 +138,8 @@ dss.registry = function (name, defaults, opts) {
   };
 };
 
-/** @type {Record<string, Array<{ fn: Function, source: string }>>} 事件名 → 处理函数列表（按挂入顺序） */
-dss.handlers = dss.handlers || {};
+/** @type {Record<string, Array<{ fn: Function, source: string }>>} 事件名 → 处理函数列表（按挂入顺序）；无原型对象，事件名可以是 constructor、__proto__ 这类名字 */
+dss.handlers = dss.handlers || Object.create(null);
 
 /**
  * 取调用栈里第一个不是 00-core.js 的帧的文件名，作为事件处理函数的来源。
@@ -214,8 +230,8 @@ dss.uid = function (prefix) {
   return prefix + '_' + dss.uidCount;
 };
 
-/** @type {Record<string, true>} 本次运行已告警过的键，不存档 */
-dss.warnedKeys = dss.warnedKeys || {};
+/** @type {Record<string, true>} 本次运行已告警过的键，不存档；无原型对象，键可以是 constructor、__proto__ 这类名字 */
+dss.warnedKeys = dss.warnedKeys || Object.create(null);
 
 /**
  * 同一个 key 在本次运行中只 console.warn 一次。
@@ -235,8 +251,8 @@ dss.warnOnce = function (key, ...msg) {
   return true;
 };
 
-/** 主循环上一帧的时间戳（毫秒）；0＝还没有上一帧。 */
-dss.lastFrame = 0;
+/** 主循环上一帧的时间戳（毫秒）；-1＝还没有上一帧（时间戳本身可以是 0）。 */
+dss.lastFrame = -1;
 
 /**
  * 预约下一帧（唯一调用 requestAnimationFrame 的地方）：到时调 dss.frame(时间戳)。只在浏览器里可用，调用方先判 typeof requestAnimationFrame。
@@ -254,7 +270,7 @@ dss.requestFrame = function () {
  * @returns {void}
  */
 dss.frame = function (now) {
-  const dt = dss.lastFrame ? Math.min(Math.max(now - dss.lastFrame, 0), dss.cfg.maxFrameMs) : 0;
+  const dt = dss.lastFrame >= 0 ? Math.min(Math.max(now - dss.lastFrame, 0), dss.cfg.maxFrameMs) : 0;
   dss.lastFrame = now;
   dss.emit('tick', { dt });
   dss.requestFrame();
@@ -346,10 +362,14 @@ dss.tag.set = function (id, path, value) {
  * @param {string[]} have 对象带的标签
  * @param {{ requires?: string[], forbids?: string[] }} rule requires：须全有；forbids：一个都不能有
  * @returns {{ ok: true } | { ok: false, missing: string[], forbidden: string[] }} missing、forbidden 均按 rule 顺序
+ * rule 不传＝{}；传了但不是对象，或 have、rule.requires、rule.forbids 不是字符串数组（requires、forbids 不写＝[]）：throw TypeError。
  */
 dss.tag.match = function (have, rule) {
-  const given = rule || {};
-  const lists = [have, given.requires || [], given.forbids || []];
+  const given = rule === undefined ? {} : rule;
+  if (given === null || typeof given !== 'object' || Array.isArray(given)) {
+    throw new TypeError('[dss.tag] match 的 rule 须为对象');
+  }
+  const lists = [have, given.requires === undefined ? [] : given.requires, given.forbids === undefined ? [] : given.forbids];
   for (const list of lists) {
     if (!Array.isArray(list) || list.some((x) => typeof x !== 'string')) {
       throw new TypeError('[dss.tag] match 的 have、requires、forbids 须为字符串数组');

@@ -1,6 +1,7 @@
 // @ts-check
 // [模块职责] 块 A 核心 js/00-core.js 的单测，以及全仓 js/*.js 的静态扫描门禁 1–6 与 index.html、99-boot.js 的形状检查。
-// [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/A.feature 的 Scenario 标题。
+// [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/A.feature 的 Scenario 标题；另有两个不在 A.feature 里的测试：「公开函数必有 JSDoc」（interfaces.md §17 第 6 条）与「boot 开启主循环…」（§2.5 第 4、5 步）。
+// 每个测试里「加固」注释之后的断言是加固轮补的判据，注释写明它防的失败出自哪一条契约。
 // [覆盖与扩展点] 门禁口径变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
 'use strict';
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { load, plain, logHas, ROOT } = require('./_harness.js');
+const { load, plain, logHas, typeErr, ROOT } = require('./_harness.js');
 
 /** 载入核心（Background）。 */
 function core() {
@@ -42,18 +43,37 @@ test('核心载入后提供 dss 命名空间与 cfg', () => {
   assert.equal(typeof dss, 'object');
   assert.equal(typeof dss.cfg, 'object');
   assert.equal(logs.error.length, 0);
+  // 加固：cfg 缺省值（interfaces.md §14：maxFrameMs 为 1000）
+  assert.equal(dss.cfg.maxFrameMs, 1000);
 });
 
 test('登记表按 ID 登记并合并缺省字段', () => {
   const { dss } = core();
   const t = dss.registry('thing', { size: 1 });
-  t.register('small_box', { color: 'red' });
+  const stored = t.register('small_box', { color: 'red' });
   assert.deepEqual(plain(t.get('small_box')), { size: 1, color: 'red', id: 'small_box' });
   assert.equal(t.has('small_box'), true);
   assert.equal(t.get('nope'), undefined);
   assert.deepEqual(plain(t.ids()), ['small_box']);
   t.register('nil_box', { size: undefined, color: 'blue' });
   assert.equal(t.get('nil_box').size, 1);
+  // 加固（interfaces.md §2.2）：register 返回存入的定义对象；has 对未登记为假；各条各抄一份缺省，后登记的不改先登记的；all 同 ids 顺序
+  assert.equal(stored, t.get('small_box'));
+  assert.equal(t.has('nope'), false);
+  assert.deepEqual(plain(t.get('small_box')), { size: 1, color: 'red', id: 'small_box' });
+  assert.deepEqual(plain(t.all()), [{ size: 1, color: 'red', id: 'small_box' }, { size: 1, color: 'blue', id: 'nil_box' }]);
+  // 加固（§2.2「def 须为对象，否则 throw TypeError」、§1 第 6 条消息前缀）：表名与 def 的拒绝分支
+  assert.throws(() => dss.registry(''), typeErr('[dss.registry] '));
+  assert.throws(() => dss.registry(3), typeErr('[dss.registry] '));
+  assert.throws(() => t.register('x_box', null), typeErr('[dss.thing] '));
+  assert.throws(() => t.register('x_box', []), typeErr('[dss.thing] '));
+  assert.throws(() => t.register('x_box', 'red'), typeErr('[dss.thing] '));
+  assert.equal(t.has('x_box'), false);
+  // 加固（派工备注 7 的 U-proto-keys）：定义里自有的 __proto__ 键照样是自有键，不变成这条定义的原型
+  const odd = t.register('json_box', JSON.parse('{"__proto__": {"evil": 1}}'));
+  assert.equal(odd.evil, undefined);
+  assert.deepEqual(plain(Object.getOwnPropertyDescriptor(odd, '__proto__').value), { evil: 1 });
+  assert.equal(odd.size, 1);
 });
 
 test('登记表同 ID 再登记后者覆盖并告警', () => {
@@ -90,6 +110,26 @@ test('登记表按点路径改一个键且只在载入期可用', () => {
   assert.throws(() => t.set('nope', 'size', 1), { name: 'Error' });
   assert.throws(() => t.set('a_box', '', 1), { name: 'TypeError' });
   assert.throws(() => t.set('a_box', 'cost..metal', 1), { name: 'TypeError' });
+  // 加固（§2.2 set、§1 第 6 条消息前缀）：path 不是字符串也是 TypeError，且报错带表名
+  assert.throws(() => t.set('a_box', 3, 1), typeErr('[dss.thing] '));
+  assert.throws(() => t.set('nope', 'size', 1), { name: 'Error', message: /^\[dss\.thing\] / });
+  // 加固（§2.2「set 与登记时抄一份一致…已抄出建筑须分别 set」）：改一条定义的嵌套键，不改到共用同一份缺省的另一条，也不改缺省本身；中间段是数组时仍是数组
+  const base = { cost: { metal: 3 }, tags: ['x'] };
+  const u = dss.registry('part', base);
+  u.register('a_part', {});
+  u.register('b_part', {});
+  u.set('a_part', 'cost.metal', 8);
+  u.set('a_part', 'tags.0', 'z');
+  assert.deepEqual(plain(u.get('a_part')), { cost: { metal: 8 }, tags: ['z'], id: 'a_part' });
+  assert.equal(JSON.stringify(u.get('a_part').tags), '["z"]');
+  assert.deepEqual(plain(u.get('b_part')), { cost: { metal: 3 }, tags: ['x'], id: 'b_part' });
+  assert.deepEqual(base, { cost: { metal: 3 }, tags: ['x'] });
+  // 加固（派工备注 7 的 U-proto-keys）：路径段叫 __proto__ 时写成自有键，不换掉这条定义的原型
+  const proto = Object.getPrototypeOf(u.get('b_part'));
+  u.set('b_part', '__proto__.polluted', 1);
+  assert.equal(Object.getPrototypeOf(u.get('b_part')), proto);
+  assert.equal(u.get('b_part').polluted, undefined);
+  assert.deepEqual(plain(Object.getOwnPropertyDescriptor(u.get('b_part'), '__proto__').value), { polluted: 1 });
   assert.equal(dss.booted, false);
   dss.save.load = () => true;
   dss.boot();
@@ -104,6 +144,11 @@ test('登记表拒绝不合 snake_case 的 ID', () => {
   assert.throws(() => t.register('BadId', {}), { name: 'TypeError' });
   assert.throws(() => t.register('1abc', {}), { name: 'TypeError' });
   assert.doesNotThrow(() => t.register('a', {}));
+  // 加固（§2.2「ID 须匹配 /^[a-z][a-z0-9_]*$/，否则 throw TypeError」）：非字符串不能靠强转过关（['b'] 转成字符串是 'b'）；被拒的不进表
+  assert.throws(() => t.register(['b'], {}), typeErr('[dss.thing] '));
+  assert.throws(() => t.register('', {}), typeErr('[dss.thing] '));
+  assert.throws(() => t.register('a-b', {}), typeErr('[dss.thing] '));
+  assert.deepEqual(plain(t.ids()), ['a']);
 });
 
 test('事件按挂入顺序分发并隔离出错的处理函数', () => {
@@ -123,6 +168,25 @@ test('事件按挂入顺序分发并隔离出错的处理函数', () => {
   assert.equal(got.n, 1);
   assert.equal(logs.error.length, 1);
   assert.ok(logHas(logs.error[0], 'ping'));
+  // 加固（§2.3 emit：console.error('[dss] 事件 … 来源 ' + source, err)；on 记录第一个不是 00-core.js 的帧的文件名）：报错带挂入处的文件名与异常对象本身
+  assert.ok(logHas(logs.error[0], '来源 00-core.test.js'));
+  assert.equal(logs.error[0][logs.error[0].length - 1].message, 'boom');
+  // 加固（§2.3 on：原样返回 fn；name 非字符串或 fn 非函数 throw TypeError）
+  const f4 = () => rec.push('f4');
+  assert.equal(dss.on('pong', f4), f4);
+  assert.throws(() => dss.on(3, f4), typeErr('[dss] '));
+  assert.throws(() => dss.on('pong', 'f4'), typeErr('[dss] '));
+  // 加固（独立审查 F-A-2）：事件名撞 Object.prototype 成员名时照常挂、发、摘
+  for (const name of ['constructor', 'toString', '__proto__']) {
+    const before = rec.length;
+    assert.equal(dss.on(name, f4), f4);
+    dss.emit(name);
+    assert.equal(rec.length, before + 1);
+    assert.equal(dss.off(name, f4), true);
+    dss.emit(name);
+    assert.equal(rec.length, before + 1);
+  }
+  assert.equal(logs.error.length, 1);
 });
 
 test('off 移除处理函数且分发中的增删不影响本次分发', () => {
@@ -140,6 +204,24 @@ test('off 移除处理函数且分发中的增删不影响本次分发', () => {
   dss.emit('ping');
   assert.deepEqual(rec, ['f1', 'f9']);
   assert.equal(dss.off('ping', () => 0), false);
+  // 加固（§2.3 off：找到并移除返回 true；没挂过的事件名也只是返回 false）
+  assert.equal(dss.off('never', f9), false);
+  assert.equal(dss.off('ping', f9), true);
+  dss.emit('ping');
+  assert.deepEqual(rec, ['f1', 'f9']);
+  // 加固（§2.3 emit「先拷贝处理函数列表再逐个调用」）：分发中摘掉排在后面的 g2、又挂上 g9，本次仍调 g2、不调 g9
+  const seen = [];
+  const g2 = () => seen.push('g2');
+  const g9 = () => seen.push('g9');
+  const g1 = () => {
+    seen.push('g1');
+    dss.off('pong', g2);
+    dss.on('pong', g9);
+  };
+  dss.on('pong', g1);
+  dss.on('pong', g2);
+  dss.emit('pong');
+  assert.deepEqual(seen, ['g1', 'g2']);
 });
 
 test('emit 拒绝非对象 payload', () => {
@@ -151,6 +233,12 @@ test('emit 拒绝非对象 payload', () => {
   });
   dss.emit('ping');
   assert.deepEqual(plain(got), {});
+  // 加固（§2.3 emit「非对象 throw TypeError」、§1 第 6 条）：null 不是对象；事件名须为字符串；被拒的调用不到达处理函数
+  got = 'untouched';
+  assert.throws(() => dss.emit('ping', null), typeErr('[dss] '));
+  assert.throws(() => dss.emit('ping', 'text'), typeErr('[dss] '));
+  assert.throws(() => dss.emit(3, {}), typeErr('[dss] '));
+  assert.equal(got, 'untouched');
 });
 
 test('uid 生成自增且带前缀的实例 ID', () => {
@@ -158,6 +246,9 @@ test('uid 生成自增且带前缀的实例 ID', () => {
   assert.equal(dss.uid('task'), 'task_1');
   assert.equal(dss.uid('task'), 'task_2');
   assert.throws(() => dss.uid('Task'), { name: 'TypeError' });
+  // 加固（§2.4 uid「全局不重复」「prefix snake_case；不合格 throw TypeError」）：换前缀不另起计数；非字符串不能靠强转过关；被拒的调用不耗号
+  assert.throws(() => dss.uid(['task']), typeErr('[dss] '));
+  assert.equal(dss.uid('drone'), 'drone_3');
 });
 
 test('标签每个一行登记并按白名单与黑名单判定', () => {
@@ -173,6 +264,33 @@ test('标签每个一行登记并按白名单与黑名单判定', () => {
   assert.deepEqual(m(['vacuum', 'powered'], { forbids: ['powered', 'vacuum'] }), { ok: false, missing: [], forbidden: ['powered', 'vacuum'] });
   assert.deepEqual(m([], {}), { ok: true });
   assert.throws(() => dss.tag.match('vacuum', {}), { name: 'TypeError' });
+  // 加固（§2.7、§2.2）：register 返回存入的定义；get 读得到、未登记为 undefined；set 真的改到
+  assert.deepEqual(plain(dss.tag.register('rock', { name: '岩石' })), { name: '岩石', id: 'rock' });
+  assert.deepEqual(plain(dss.tag.get('vacuum')), { name: '真空', id: 'vacuum' });
+  assert.equal(dss.tag.get('nope'), undefined);
+  dss.tag.set('vacuum', 'name', '太空');
+  assert.equal(dss.tag.get('vacuum').name, '太空');
+  // 加固（§2.7「have、rule.requires、rule.forbids 非字符串数组：throw TypeError」；独立审查 F-A-1）：元素不是字符串、falsy 的非数组、rule 不是对象都要拒；rule 不传按 {}
+  const bad = [
+    ['vacuum', {}],
+    [undefined, {}],
+    [[3], {}],
+    [[], { requires: [3] }],
+    [[], { forbids: [null] }],
+    [[], { requires: 'vacuum' }],
+    [[], { requires: null }],
+    [[], { requires: 0 }],
+    [[], { forbids: false }],
+    [[], { forbids: '' }],
+    [[], 3],
+    [[], null],
+    [[], ['vacuum']],
+  ];
+  for (const [have, rule] of bad) {
+    assert.throws(() => dss.tag.match(have, rule), typeErr('[dss.tag] '), JSON.stringify([have, rule]));
+  }
+  assert.deepEqual(m(['vacuum']), { ok: true });
+  assert.deepEqual(m(['vacuum'], { requires: undefined, forbids: ['vacuum'] }), { ok: false, missing: [], forbidden: ['vacuum'] });
 });
 
 test('未登记的标签在判定里当作不存在并只告警一次', () => {
@@ -187,6 +305,11 @@ test('未登记的标签在判定里当作不存在并只告警一次', () => {
   assert.equal(logs.error.length, 0);
   dss.tag.register('gone', {});
   assert.deepEqual(m(['gone'], { forbids: ['gone'] }), { ok: false, missing: [], forbidden: ['gone'] });
+  // 加固（§2.7「以 dss.warnOnce('tag:' + id, …) 告警一次」）：告警按标签各记各的，另一个未登记标签照样告警一次
+  assert.deepEqual(m(['lost'], { requires: ['lost'] }), { ok: true });
+  assert.deepEqual(m(['lost'], {}), { ok: true });
+  assert.equal(logs.warn.length, 2);
+  assert.ok(logHas(logs.warn[1], 'lost'));
 });
 
 test('warnOnce 同一个键只告警一次', () => {
@@ -199,6 +322,13 @@ test('warnOnce 同一个键只告警一次', () => {
   assert.equal(dss.warnOnce('task:x', '…'), true);
   assert.equal(logs.warn.length, 2);
   assert.throws(() => dss.warnOnce(3), { name: 'TypeError' });
+  // 加固（§2.4 warnOnce「@returns 本次是否真的告警了」；独立审查 F-A-2）：键撞 Object.prototype 成员名时第一次照样告警
+  for (const key of ['constructor', 'toString', '__proto__']) {
+    const before = logs.warn.length;
+    assert.equal(dss.warnOnce(key, '撞名', key), true);
+    assert.equal(dss.warnOnce(key, '撞名', key), false);
+    assert.equal(logs.warn.length, before + 1);
+  }
 });
 
 test('boot 在无存档时重置并发 newgame 与 boot', () => {
@@ -218,6 +348,15 @@ test('boot 在无存档时重置并发 newgame 与 boot', () => {
   dss.boot();
   assert.equal(logs.warn.length, 1);
   assert.deepEqual(seen.names, ['newgame', 'boot']);
+  // 加固（§2.5 第 1、2 步的存在性判定）：只载入核心、dss.save 还没有 load 与 reset 时，boot 照样按无存档开局
+  const bare = core();
+  const seenBare = watchBoot(bare.dss);
+  assert.equal(bare.dss.save.load, undefined);
+  assert.equal(bare.dss.save.reset, undefined);
+  bare.dss.boot();
+  assert.deepEqual(seenBare.names, ['newgame', 'boot']);
+  assert.equal(seenBare.boot.loaded, false);
+  assert.equal(bare.logs.error.length, 0);
 });
 
 test('boot 在读档成功时只发 boot', () => {
@@ -229,51 +368,97 @@ test('boot 在读档成功时只发 boot', () => {
   assert.equal(seen.boot.loaded, true);
 });
 
+// 不在 A.feature 里：interfaces.md §2.5 第 4、5 步（主循环与 pagehide 存档）。清洁者报告 U-mainloop-test 与独立审查 F-A-4 指出这段没有测试。
+test('boot 开启主循环：每帧发 tick、dt 封顶，pagehide 时存档', () => {
+  const { dss, ctx, logs } = core();
+  /** @type {Function[]} 已预约、还没跑的帧回调 */
+  const queued = [];
+  ctx.requestAnimationFrame = (cb) => queued.push(cb);
+  /** @type {Array<[string, Function]>} */
+  const listeners = [];
+  ctx.addEventListener = (name, fn) => listeners.push([name, fn]);
+  let saves = 0;
+  dss.save.load = () => true;
+  dss.save.save = () => {
+    saves += 1;
+    return null;
+  };
+  /** @type {number[]} */
+  const dts = [];
+  dss.on('tick', (p) => dts.push(p.dt));
+  dss.boot();
+  // 跑一帧：boot 与每一帧都恰好预约一个下一帧
+  const step = (now) => {
+    assert.equal(queued.length, 1);
+    /** @type {Function} */ (queued.pop())(now);
+  };
+  step(0);
+  step(16);
+  step(5016);
+  step(5000);
+  step(5016);
+  // 首帧 0；时间戳 0 也算上一帧（F-A-4）；差 5000 封顶到 maxFrameMs；时间戳倒退按 0；再按上一帧算
+  assert.deepEqual(dts, [0, 16, 1000, 0, 16]);
+  dss.cfg.maxFrameMs = 50;
+  step(5216);
+  assert.equal(dts[5], 50);
+  assert.equal(queued.length, 1);
+  assert.deepEqual(listeners.map((l) => l[0]), ['pagehide']);
+  assert.equal(saves, 0);
+  listeners[0][1]();
+  assert.equal(saves, 1);
+  assert.equal(logs.error.length, 0);
+  // 加固（interfaces.md §2.5 第 4 步「dt 为与上帧的毫秒差」；终轮变异 N04b 存活）：浏览器里首帧时间戳通常是几千毫秒，首帧没有上一帧，dt 是 0，不是与 0 的差
+  const late = core();
+  late.dss.requestFrame = () => undefined;
+  late.dss.on('tick', (p) => dts.push(p.dt));
+  late.dss.frame(5000);
+  late.dss.frame(5016);
+  assert.deepEqual(dts.slice(6), [0, 16]);
+});
+
 // —— 静态扫描门禁（final/interfaces.md §1 第 10、14 条，§17）——
 
 /**
- * 去掉一行里字符串字面量的内容（保留引号），便于配平与查找。
+ * 扫一行源码，找出字符串外的第一个 //（行尾注释）并分出两种形态（各门禁查找与配平都经它，是「哪里算字符串、哪里算注释」的唯一判定）。
  * @param {string} line
- * @returns {string}
+ * @returns {{ bare: string, kept: string }} bare：去掉行尾注释与字符串内容（保留引号）；kept：只去掉行尾注释，字符串原样
  */
-function stripStrings(line) {
-  let out = '';
+function scan(line) {
+  let bare = '';
   let q = '';
-  for (let i = 0; i < line.length; i += 1) {
+  let i = 0;
+  for (; i < line.length; i += 1) {
     const c = line[i];
     if (q) {
       if (c === '\\') {
         i += 1;
       } else if (c === q) {
         q = '';
-        out += c;
+        bare += c;
       }
     } else if (c === '\'' || c === '"' || c === '`') {
       q = c;
-      out += c;
+      bare += c;
+    } else if (c === '/' && line[i + 1] === '/') {
+      break;
     } else {
-      out += c;
+      bare += c;
     }
   }
-  return out;
+  return {
+    bare,
+    kept: line.slice(0, i),
+  };
 }
 
 /**
- * 去掉行尾 // 注释（字符串外的第一个 //）。入参须已 stripStrings。
- * @param {string} s
- */
-function dropTail(s) {
-  const i = s.indexOf('//');
-  return i < 0 ? s : s.slice(0, i);
-}
-
-/**
- * 一行里的代码部分：去掉字符串内容与行尾 // 注释（各门禁查找与配平都先过它）。
+ * 一行里的代码部分：去掉字符串内容与行尾 // 注释。
  * @param {string} line
  * @returns {string}
  */
 function codeOf(line) {
-  return dropTail(stripStrings(line));
+  return scan(line).bare;
 }
 
 /** 开括号，与 CLOSE 里同下标的闭括号成对。 */
@@ -357,16 +542,17 @@ function checkDefStyle(text, file) {
       i = checkBuildBlock(lines, i, file, bad);
       continue;
     }
+    // 开括号后直接换行、实参写在下一行：也是没在本行闭合的短定义
+    const dangling = /\.(register|set)\(\s*$/.test(s);
     const calls = Array.from(s.matchAll(/\.(register|set)\(\s*[^)\s]/g));
-    if (calls.length === 0) {
+    if (calls.length === 0 && !dangling) {
       continue;
     }
     if (calls.length > 1) {
       say(i, '一行多条 register/set');
     }
     // 从调用的开括号起到行尾须配平：开括号在本行闭合，其后也没有多出来的括号
-    const open = /** @type {number} */ (calls[0].index) + calls[0][1].length + 1;
-    if (!balanced(s.slice(open))) {
+    if (dangling || !balanced(s.slice(/** @type {number} */ (calls[0].index) + calls[0][1].length + 1))) {
       say(i, '短定义未在本行闭合或括号不配平');
     }
     if (raw.includes('*/')) {
@@ -430,7 +616,7 @@ function checkBuildBlock(lines, start, file, bad) {
       continue;
     }
     const value = rest.slice(0, -1).trim();
-    const rawValue = dropTail(raw.slice(raw.indexOf(':') + 1)).trim().replace(/,$/, '').trim();
+    const rawValue = scan(raw).kept.slice(raw.indexOf(':') + 1).trim().replace(/,$/, '').trim();
     if (value === '' || !balanced(value) || topComma(value)) {
       say(i, '建筑一行多个字段或值不配平');
       continue;
@@ -561,6 +747,34 @@ test('源文件的定义写法：短定义一行一条、建筑一个字段一�
     '',
   ].join('\n');
   assert.deepEqual(checkDefStyle(good, 'good.js'), []);
+  // 加固：以下反例各验一条判据，并钉住报告的「文件:行号 说明」（报错行号错了，后人会去改错行）
+  const more = [
+    ['开括号后直接换行的短定义（独立审查 F-A-5；A.feature「调用在本行闭合」）', 'dss.cfg.a = 1;\ndss.item.register(\n  \'ore\', { name: \'矿石\' });\n', ['bad.js:2 短定义未在本行闭合或括号不配平']],
+    ['短定义行含星号斜杠（A.feature「行内不含星号斜杠」）', 'dss.tag.register(\'a\', {}); /* 旧 */\n', ['bad.js:1 短定义行含星号斜杠']],
+    ['一行两处 cfg 赋值报在第二行（A.feature「每行至多一处 dss.cfg.<键> = 赋值」）', 'dss.cfg.a = 1;\ndss.cfg.b = 2; dss.cfg.c = 3;\n', ['bad.js:2 一行多处 dss.cfg 赋值']],
+    ['building_template 的 desc 不是字符串字面量（A.feature「desc…值为字符串字面量」）', 'dss.build.register(\'building_template\', {\n  desc: someText,\n});\n', ['bad.js:2 building_template 的 desc 须为字符串字面量']],
+    ['建筑登记块没有收尾（A.feature「其后直到同层 });」）', 'dss.build.register(\'x_mill\', {\n  w: 1,', ['bad.js:1 建筑定义块没有收尾 });']],
+  ];
+  for (const [name, text, want] of more) {
+    assert.deepEqual(checkDefStyle(text, 'bad.js'), want, name);
+  }
+  // 加固：以下正例各验一处「不误报」（A.feature「缺陷不在时不误报」）——字符串里的括号与 // 不算代码（清洁者报告 U-gate-strip-insensitive；独立审查 F-A-6）；
+  // 转义引号后的括号仍在字符串里（终轮变异 N16 存活：scan 不跳过转义字符时原先仍绿）；
+  // 行尾注释里的调用不算第二条；纯注释行里的示例调用不查（派工备注 9：门禁 1 跳过纯注释行的口径协调者接受）；建筑字段行尾逗号后可跟 // 注释
+  const moreGood = [
+    'dss.item.register(\'half\', { name: \'半个括号 ( 在字符串里\' });',
+    'dss.item.register(\'esc\', { name: \'转义引号 \\\' 之后的 ( 仍在字符串里\' });',
+    'dss.tag.register(\'a\', {}); // 旧写法：dss.tag.register(\'b\', {});',
+    '// 改法示例：dss.tag.register(\'a\', {}); dss.tag.register(\'b\', {',
+    ' * 例 dss.build.set(\'metal_smelter\', \'cost.metal\', 8); dss.build.set(',
+    'dss.build.register(\'building_template\', {',
+    '  desc: \'说明里有 // 两个斜杠\', // 模板说明',
+    '  w: 1, // 宽 { 不算括号',
+    '  note: \'花括号 { 与逗号 , 在字符串里\',',
+    '});',
+    '',
+  ].join('\n');
+  assert.deepEqual(checkDefStyle(moreGood, 'good.js'), []);
 });
 
 test('源文件读建筑字段只经 dss.build.field', () => {
@@ -586,6 +800,9 @@ test('源文件读建筑字段只经 dss.build.field', () => {
   for (const [file, line] of goods) {
     assert.deepEqual(checkDefRead(line, file), [], '正例误报：' + file + ' ' + line);
   }
+  // 加固（A.feature「只有 js/40-build.js 里行尾带 // dss:def-raw 的行例外」）：别的文件带了标记也不放行；字符串里的 .def. 不算读字段
+  assert.deepEqual(checkDefRead('const d = dss.build.def(id); // dss:def-raw', 'js/60-drone.js'), ['js/60-drone.js:1 直接读建筑定义字段']);
+  assert.deepEqual(checkDefRead('console.warn(\'别直接读 x.def.hp\');', 'js/60-drone.js'), []);
 });
 
 test('公开函数必有 JSDoc', () => {

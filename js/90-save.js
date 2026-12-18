@@ -4,7 +4,7 @@
 //   dss.save.version（整数，当前 1）、dss.save.migrations（from → 迁移函数）
 //   dss.save.migrate(from, fn)、dss.save.dump()、dss.save.restore(root)、dss.save.reset()
 //   dss.save.save()、dss.save.load()、dss.save.clear()
-//   dss.save.applyTree(world, global)（restore 与 reset 共用的装回入口）、dss.save.storage(what, who, use, absent, failed)（唯一的 localStorage 入口，异常降级）
+//   dss.save.wellFormed(root)（存档树结构是否合格，restore 在迁移前后各判一次）、dss.save.applyTree(world, global)（restore 与 reset 共用的装回入口）、dss.save.storage(what, who, use, absent, failed)（唯一的 localStorage 入口，异常降级）
 //   dss.save.coreSave()、dss.save.coreLoad(data)（提供者 core：{ uid }）、dss.save.autosave()（month 钩子）
 //   cfg 键：saveKey（'dss_save'）、autosaveMonthly（true）
 //   事件：save、load（本文件发出）；订阅 month
@@ -68,7 +68,7 @@ dss.save.dump = function () {
 /**
  * 把世界树与各提供者的数据装回运行期（restore 与 reset 共用的唯一装回入口）：dss.place.deserialize(world)，再按登记顺序对每个提供者 load(global[key])。
  * @param {any} world 世界树；undefined＝清空（新开局）
- * @param {Record<string, any>} global 模块键 → 数据；没有的键该提供者收到 undefined
+ * @param {Record<string, any>} global 模块键 → 数据；没有的键该提供者收到 undefined（只认自有键：提供者键叫 constructor 时不会读到 Object.prototype 上的同名成员）
  * @returns {void}
  */
 dss.save.applyTree = function (world, global) {
@@ -76,18 +76,27 @@ dss.save.applyTree = function (world, global) {
     dss.place.deserialize(world);
   }
   for (const key of dss.save.ids()) {
-    dss.save.get(key).load(global[key]);
+    dss.save.get(key).load(Object.prototype.hasOwnProperty.call(global, key) ? global[key] : undefined);
   }
 };
 
 /**
+ * 存档树结构是否合格：root 是对象，global 与 world 都是对象，version 是整数。
+ * @param {any} root
+ * @returns {boolean}
+ */
+dss.save.wellFormed = function (root) {
+  return !!root && typeof root === 'object' && !!root.global && typeof root.global === 'object' && !!root.world && typeof root.world === 'object' && Number.isInteger(root.version);
+};
+
+/**
  * 把存档树装回运行期状态：先按版本依次迁移，再 dss.place.deserialize(world)，再按登记顺序对每个提供者 load(global[key])，最后发 load 事件。
- * 版本高于当前、缺某一步迁移、root 非对象或缺 global/world：console.error 并返回 false，不改任何状态。
+ * 版本高于当前、缺某一步迁移、root 非对象或缺 global/world、迁移后的结果缺 global/world：console.error 并返回 false，不改任何状态。
  * @param {any} root
  * @returns {boolean}
  */
 dss.save.restore = function (root) {
-  if (!root || typeof root !== 'object' || !root.global || typeof root.global !== 'object' || !root.world || typeof root.world !== 'object' || !Number.isInteger(root.version)) {
+  if (!dss.save.wellFormed(root)) {
     console.error('[dss.save] 存档结构不对，拒绝读档（来源 js/90-save.js）', root);
     return false;
   }
@@ -109,6 +118,10 @@ dss.save.restore = function (root) {
     }
     r.version = from + 1;
   }
+  if (!dss.save.wellFormed(r)) {
+    console.error('[dss.save] 迁移后的存档结构不对，拒绝读档（来源 js/90-save.js）', r);
+    return false;
+  }
   dss.save.applyTree(r.world, r.global);
   dss.emit('load', { version: dss.save.version });
   return true;
@@ -119,8 +132,8 @@ dss.save.restore = function (root) {
  * @returns {void}
  */
 dss.save.reset = function () {
-  // 无原型的空对象：任何键（含 constructor 这类 Object.prototype 上有的名字）读出来都是 undefined
-  dss.save.applyTree(undefined, Object.create(null));
+  // 空 global：applyTree 只认自有键，每个提供者（含键叫 constructor 的）收到的都是 undefined
+  dss.save.applyTree(undefined, {});
 };
 
 /**
@@ -168,7 +181,8 @@ dss.save.save = function () {
 
 /**
  * 从 localStorage 读档并 restore。
- * 无 localStorage 或无存档：返回 false（不打日志）。JSON 解析失败：原文另存到 dss.cfg.saveKey + '_corrupt'，console.error，返回 false。
+ * 无 localStorage 或无存档：返回 false（不打日志）。JSON 解析失败：原文另存到 dss.cfg.saveKey + '_corrupt'，console.error，返回 false；
+ * 另存本身失败时报错写「未能另存」，不谎称已另存。
  * 访问 localStorage 抛异常时 console.error('[dss.save] …', err) 并返回 false，不抛出。
  * @returns {boolean} restore 的结果
  */
@@ -183,10 +197,11 @@ dss.save.load = function () {
   try {
     root = JSON.parse(raw);
   } catch (err) {
-    dss.save.storage('损坏存档另存', 'load', function (storage) {
+    const kept = dss.save.storage('损坏存档另存', 'load', function (storage) {
       storage.setItem(dss.cfg.saveKey + '_corrupt', raw);
-    }, undefined, undefined);
-    console.error('[dss.save] 存档损坏，已另存到 ' + dss.cfg.saveKey + '_corrupt（来源 js/90-save.js load）', err);
+      return true;
+    }, false, false);
+    console.error('[dss.save] 存档损坏，' + (kept ? '已另存到 ' : '未能另存到 ') + dss.cfg.saveKey + '_corrupt（来源 js/90-save.js load）', err);
     return false;
   }
   return dss.save.restore(root);
@@ -213,12 +228,16 @@ dss.save.coreSave = function () {
 };
 
 /**
- * 提供者 core 的 load：恢复实例 ID 计数器；无数据（新开局）归 0。
+ * 提供者 core 的 load：恢复实例 ID 计数器；无数据（新开局）归 0。有数据但 uid 不是非负整数：console.error 后归 0（不静默，归 0 后新发的实例 ID 可能与存档里已有的撞）。
  * @param {any} data
  * @returns {void}
  */
 dss.save.coreLoad = function (data) {
-  dss.uidCount = data && Number.isInteger(data.uid) && data.uid >= 0 ? data.uid : 0;
+  const ok = !!data && Number.isInteger(data.uid) && data.uid >= 0;
+  if (data !== undefined && !ok) {
+    console.error('[dss.save] 存档里的实例 ID 计数器不是非负整数，按 0 处理（来源 js/90-save.js coreLoad）', data);
+  }
+  dss.uidCount = ok ? data.uid : 0;
 };
 
 dss.save.register('core', { save: function () { return dss.save.coreSave(); }, load: function (data) { dss.save.coreLoad(data); } });
