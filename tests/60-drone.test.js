@@ -985,3 +985,875 @@ describe('@P0', () => {
     assert.deepEqual(w.of('taskdone').map((p) => p.kind), ['build', 'scan']);
   });
 });
+
+/**
+ * 登记 Background 的两条配方（P1 起才有 dss.recipe）。
+ * @param {any} w world() 的返回值
+ * @returns {any} 原样返回 w
+ */
+function withRecipes(w) {
+  w.dss.recipe.register('smelter', { tokens: 10000, in: { ore: 4 }, out: { metal: 2 } });
+  w.dss.recipe.register('kiln', { mode: 'timer', days: 3, tokens: 3000, in: { ore: 2 }, out: { metal: 1 } });
+  return w;
+}
+
+/** 一单已结束、产出还没收走的冶炼作业。 */
+function endedJob() {
+  return {
+    start: 0,
+    end: 10,
+    in: {
+      ore: 4,
+    },
+    out: {
+      metal: 2,
+    },
+  };
+}
+
+/** 把核心 K 里的 ore 改成 n 个。 */
+function setOre(w, n) {
+  w.K.inv.items[0].n = n;
+}
+
+/** 把核心 K 里的某种无人机改成 n 架（0＝拿光）。 */
+function setDrones(w, id, n) {
+  const i = w.K.inv.items.findIndex((it) => it && it.id === id);
+  w.K.inv.items[i] = n > 0 ? {
+    id,
+    n,
+  } : null;
+}
+
+describe('@P1', () => {
+  test('点一下机器取货补货开工且月作业到下月初结束', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    const first = dss.job.operate({
+      block: 'b',
+      x: 7,
+      y: 2,
+    });
+    assert.deepEqual(plain(first), {
+      ok: true,
+      collected: {},
+      end: 30,
+    });
+    const job1 = {
+      start: 10,
+      end: 30,
+      in: {
+        ore: 4,
+      },
+      out: {
+        metal: 2,
+      },
+    };
+    assert.deepEqual(plain(w.M.job), job1);
+    assert.equal(w.has('ore'), 6);
+    assert.equal(w.M.inv, undefined);
+    assert.equal(w.has('metal'), 0);
+    assert.deepEqual(w.calls.plan, [[10000, 'job']]);
+    assert.deepEqual(w.calls.spend, []);
+    assert.deepEqual(w.of('jobstart'), [
+      {
+        block: 'b',
+        x: 6,
+        y: 1,
+        type: 'smelter',
+        ...job1,
+      },
+    ]);
+    assert.deepEqual(w.calls.wear, []);
+    assert.deepEqual(plain(dss.task.list('b')), []);
+    assert.equal(dss.drone.cargo('b').used, 1);
+    assert.equal(dss.job.progress(M_ADDR), 0);
+    dss.time.day = 20;
+    assert.equal(dss.job.progress(M_ADDR), 0.5);
+    assert.equal(dss.job.progress(T_ADDR), null);
+    assert.equal(dss.job.progress({ block: 'b', x: 40, y: 40 }), null);
+
+    w.day(29);
+    assert.deepEqual(w.of('jobdone'), []);
+    w.day(30);
+    const stock = plain(dss.item.contents(w.K.inv));
+    dss.emit('month', {
+      day: 30,
+    });
+    assert.deepEqual(w.of('jobdone'), [
+      {
+        block: 'b',
+        x: 6,
+        y: 1,
+        type: 'smelter',
+        out: {
+          metal: 2,
+        },
+      },
+    ]);
+    assert.equal(w.has('metal'), 0);
+    assert.deepEqual(plain(w.M.job), job1);
+    assert.deepEqual(plain(dss.item.contents(w.K.inv)), stock);
+    assert.equal(dss.job.progress(M_ADDR), 1);
+    w.day(31);
+    assert.equal(w.of('jobdone').length, 1);
+
+    const second = dss.job.operate(M_ADDR);
+    assert.deepEqual(plain(second), {
+      ok: true,
+      collected: {
+        metal: 2,
+      },
+      end: 60,
+    });
+    assert.equal(w.has('metal'), 2);
+    assert.equal(w.has('ore'), 2);
+    assert.deepEqual(w.events.slice(-2).map((e) => e[0]), ['jobcollect', 'jobstart']);
+    assert.deepEqual(w.of('jobcollect'), [
+      {
+        block: 'b',
+        x: 6,
+        y: 1,
+        type: 'smelter',
+        items: {
+          metal: 2,
+        },
+      },
+    ]);
+    assert.deepEqual(plain(w.M.job), {
+      ...job1,
+      start: 31,
+      end: 60,
+    });
+    // 月作业的结束日：下一个月第 1 天，今天正好是月初也要到下个月
+    assert.equal(dss.job.monthEnd(0), 30);
+    assert.equal(dss.job.monthEnd(29), 30);
+    assert.equal(dss.job.monthEnd(30), 60);
+  });
+
+  test('点击开工按配方算力预支下月且只取货不预支', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    assert.equal(dss.job.operate(M_ADDR).ok, true);
+    assert.deepEqual(w.calls.plan, [[10000, 'job']]);
+    assert.deepEqual(w.calls.spend, []);
+    assert.equal(dss.job.operate(T_ADDR).ok, true);
+    assert.deepEqual(w.calls.plan, [[10000, 'job'], [3000, 'job']]);
+    w.types.free_m = {
+      w: 1,
+      h: 1,
+      hp: 5,
+      buildDays: 1,
+    };
+    const F = w.put('b', 'free_m', 15, 1);
+    dss.recipe.register('free_m', { in: {}, out: { ore: 1 } });
+    assert.equal(dss.job.operate({ block: 'b', x: 15, y: 1 }).ok, true);
+    assert.deepEqual(plain(F.job.out), {
+      ore: 1,
+    });
+    assert.equal(w.calls.plan.length, 2);
+    assert.deepEqual(w.calls.spend, []);
+
+    // 只取货不预支
+    const w2 = withRecipes(world());
+    w2.M.job = endedJob();
+    setOre(w2, 3);
+    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), {
+      ok: false,
+      reason: 'missing_items',
+      collected: {
+        metal: 2,
+      },
+    });
+    w2.types.box_t = {
+      w: 1,
+      h: 1,
+      hp: 5,
+      buildDays: 1,
+    };
+    w2.put('b', 'box_t', 15, 1, {
+      job: endedJob(),
+    });
+    assert.deepEqual(plain(w2.dss.job.operate({ block: 'b', x: 15, y: 1 })), {
+      ok: false,
+      reason: 'no_recipe',
+      collected: {
+        metal: 2,
+      },
+    });
+    assert.deepEqual(w2.calls.plan, []);
+    assert.deepEqual(w2.calls.spend, []);
+
+    // 预支被拒：算力是最后一个检查，什么都不动
+    const w3 = withRecipes(world());
+    w3.planOk = false;
+    assert.deepEqual(plain(w3.dss.job.operate(M_ADDR)), {
+      ok: false,
+      reason: 'compute',
+      collected: {},
+    });
+    assert.deepEqual(w3.calls.plan, [[10000, 'job']]);
+    assert.equal(w3.has('ore'), 10);
+    assert.deepEqual(w3.calls.take, []);
+    assert.equal(w3.dss.drone.cargo('b').used, 0);
+    assert.equal(w3.M.job, undefined);
+    assert.deepEqual(w3.of('jobstart'), []);
+  });
+
+  test('计时作业按配方天数乘距离系数到期且产出留在机器里', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    assert.deepEqual(plain(dss.job.operate(T_ADDR)), {
+      ok: true,
+      collected: {},
+      end: 15,
+    });
+    assert.deepEqual(plain(w.T.job.in), {
+      ore: 2,
+    });
+    assert.equal(w.has('ore'), 8);
+    dss.time.day = 12;
+    w.T.stop.wear = true;
+    w.day(14);
+    assert.deepEqual(w.of('jobdone'), []);
+    assert.equal(dss.job.progress(T_ADDR), 0.8);
+    w.day(15);
+    assert.deepEqual(w.of('jobdone'), [
+      {
+        block: 'b',
+        x: 12,
+        y: 1,
+        type: 'kiln',
+        out: {
+          metal: 1,
+        },
+      },
+    ]);
+    assert.equal(w.has('metal'), 0);
+
+    w.types.kiln0 = {
+      w: 1,
+      h: 1,
+      hp: 5,
+      buildDays: 1,
+    };
+    w.put('b', 'kiln0', 15, 1);
+    dss.recipe.register('kiln0', { mode: 'timer', days: 0, in: {}, out: { ore: 1 } });
+    assert.equal(dss.job.operate({ block: 'b', x: 15, y: 1 }).end, 16);
+
+    delete w.T.stop.wear;
+    w.factor['b:12,1'] = 1;
+    dss.time.day = 16;
+    assert.deepEqual(plain(dss.job.operate(T_ADDR)), {
+      ok: true,
+      collected: {
+        metal: 1,
+      },
+      end: 19,
+    });
+    w.day(18);
+    assert.equal(w.of('jobdone').filter((p) => p.type === 'kiln').length, 1);
+    w.day(19);
+    assert.equal(w.of('jobdone').filter((p) => p.type === 'kiln').length, 2);
+  });
+
+  test('取货时核心放不下就整单不补且不丢东西', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    w.M.job = endedJob();
+    w.K.inv = box(8, {
+      ore: 10,
+      cargo_drone: 3,
+      work_drone: 20,
+      junk_a: 1,
+      junk_b: 1,
+      junk_c: 1,
+      junk_d: 1,
+      junk_e: 1,
+    });
+    const stock = plain(w.K.inv);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
+      ok: false,
+      reason: 'no_room',
+      overflow: {
+        metal: 2,
+      },
+      collected: {},
+    });
+    assert.deepEqual(plain(w.M.job), endedJob());
+    assert.deepEqual(plain(w.K.inv), stock);
+
+    // 只放得下一部分也算放不下：整单不取
+    w.K.inv.items[7] = {
+      id: 'metal',
+      n: STACK - 1,
+    };
+    const stock2 = plain(w.K.inv);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
+      ok: false,
+      reason: 'no_room',
+      overflow: {
+        metal: 1,
+      },
+      collected: {},
+    });
+    assert.deepEqual(plain(w.M.job), endedJob());
+    assert.deepEqual(plain(w.K.inv), stock2);
+    assert.deepEqual(w.calls.plan, []);
+    assert.deepEqual(w.calls.spend, []);
+    assert.deepEqual(w.of('jobcollect'), []);
+    assert.deepEqual(w.of('jobstart'), []);
+  });
+
+  test('开工的拒绝原因依序且已取的货照样进核心', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    const refused = (reason, collected) => (collected ? {
+      ok: false,
+      reason,
+      collected,
+    } : {
+      ok: false,
+      reason,
+    });
+    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 40, y: 40 })), refused('no_building'));
+    w.put('b', 'ghost_t', 30, 30);
+    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 30, y: 30 })), refused('no_building'));
+    w.M.stop.build = true;
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('not_ready'));
+    delete w.M.stop.build;
+
+    const running = {
+      ...endedJob(),
+      end: 11,
+    };
+    w.M.job = running;
+    const stock = plain(w.K.inv);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('busy'));
+    assert.deepEqual(plain(w.M.job), running);
+    assert.deepEqual(plain(w.K.inv), stock);
+
+    // 磨损停工：货照取，不开工；停工排在原料之前
+    w.M.job = endedJob();
+    w.M.stop.wear = true;
+    setOre(w, 3);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('not_working', { metal: 2 }));
+    assert.equal(w.has('metal'), 2);
+    assert.equal(w.M.job, undefined);
+    assert.equal(w.of('jobcollect').length, 1);
+    assert.deepEqual(w.of('jobstart'), []);
+    assert.deepEqual(w.calls.plan, []);
+    delete w.M.stop.wear;
+
+    // 原料不够：整单不开工；原料排在无人机之前
+    setDrones(w, 'cargo_drone', 0);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('missing_items', {}));
+    assert.equal(w.has('ore'), 3);
+    assert.deepEqual(w.calls.take, []);
+    setOre(w, 10);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_drone', {}));
+    assert.equal(w.has('ore'), 10);
+    assert.equal(w.M.job, undefined);
+
+    // 三架都被占：一条 build 任务占 2、T 的作业占 1
+    const w2 = withRecipes(world());
+    w2.put('b', 'smelter', 15, 5, {
+      stop: {
+        build: true,
+      },
+    });
+    w2.dss.task.add('b', {
+      kind: 'build',
+      at: [15, 5],
+      days: 50,
+    });
+    w2.T.job = {
+      ...endedJob(),
+      end: 15,
+    };
+    assert.equal(w2.dss.drone.cargo('b').free, 0);
+    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), refused('no_drone', {}));
+    assert.deepEqual(w2.calls.plan, []);
+
+    // 没有配方、也没有作业：不告警
+    const w3 = withRecipes(world());
+    w3.types.box_t = {
+      w: 1,
+      h: 1,
+      hp: 5,
+      buildDays: 1,
+    };
+    w3.put('b', 'box_t', 15, 1);
+    assert.deepEqual(plain(w3.dss.job.operate(K_ADDR)), refused('no_recipe', {}));
+    assert.deepEqual(plain(w3.dss.job.operate({ block: 'b', x: 15, y: 1 })), refused('no_recipe', {}));
+    assert.deepEqual(w3.logs.warn, []);
+
+    // 批量逐台独立：只有 1 架空闲时先点的开工、后点的被拒
+    const w4 = withRecipes(world());
+    setDrones(w4, 'cargo_drone', 1);
+    assert.equal(w4.dss.job.operate(M_ADDR).ok, true);
+    const mJob = plain(w4.M.job);
+    assert.deepEqual(plain(w4.dss.job.operate(T_ADDR)), refused('no_drone', {}));
+    assert.deepEqual(plain(w4.M.job), mJob);
+    assert.equal(w4.T.job, undefined);
+  });
+
+  test('配方被注释掉时点击只取货并只告警一次', () => {
+    const w = world();
+    const { dss, logs } = w;
+    w.types.old_m = {
+      w: 1,
+      h: 1,
+      hp: 5,
+      buildDays: 1,
+    };
+    const old = () => ({
+      job: {
+        start: 0,
+        end: 5,
+        in: {
+          ore: 2,
+        },
+        out: {
+          metal: 3,
+        },
+      },
+    });
+    const a = w.put('b', 'old_m', 15, 1, old());
+    const b = w.put('b', 'old_m', 16, 1, old());
+    const want = {
+      ok: false,
+      reason: 'no_recipe',
+      collected: {
+        metal: 3,
+      },
+    };
+    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 15, y: 1 })), want);
+    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 16, y: 1 })), want);
+    assert.equal(w.has('metal'), 6);
+    assert.equal(a.job, undefined);
+    assert.equal(b.job, undefined);
+    assert.equal(logs.warn.length, 1);
+    assert.match(String(logs.warn[0][0]), /old_m/);
+    assert.deepEqual(logs.error, []);
+  });
+
+  test('维护任务天数为建造工期一成向上取整至少一天并按格数占工程无人机', () => {
+    const w = world();
+    const { dss } = w;
+    assert.equal(dss.cfg.maintainTokensPerDay, 1000);
+    assert.equal(dss.cfg.maintainDaysPercent, 10);
+    const daysFor = (n) => {
+      w.days['b:6,1'] = n;
+      return dss.drone.maintainDays(M_ADDR);
+    };
+    assert.deepEqual([1, 5, 10, 11, 19, 70].map(daysFor), [1, 1, 1, 2, 2, 7]);
+    w.calls.buildDays.length = 0;
+    w.days['b:6,1'] = 5;
+    dss.cfg.maintainDaysPercent = 50;
+    assert.equal(dss.drone.maintainDays({ block: 'b', x: 7, y: 2 }), 3);
+    assert.deepEqual(w.calls.buildDays, [['b', 'smelter', 6, 1]]);
+    dss.cfg.maintainDaysPercent = 10;
+    throwsName(() => dss.drone.maintainDays({ block: 'b', x: 40, y: 40 }), 'Error');
+    w.put('b', 'ghost_t', 30, 30);
+    throwsName(() => dss.drone.maintainDays({ block: 'b', x: 30, y: 30 }), 'Error');
+
+    w.days['b:6,1'] = 25;
+    const r = dss.drone.maintain({
+      block: 'b',
+      x: 7,
+      y: 2,
+    });
+    assert.equal(r.ok, true);
+    assert.deepEqual(plain(dss.task.get('b', r.task)), {
+      kind: 'maintain',
+      startDay: 10,
+      endDay: 13,
+      at: [6, 1],
+      id: r.task,
+    });
+    assert.deepEqual(w.calls.spend, [[5000, 'drone']]);
+    assert.deepEqual(w.calls.plan, []);
+    assert.deepEqual(w.calls.wear, []);
+    assert.equal(dss.drone.work('b').used, 4);
+    w.day(12);
+    assert.deepEqual(w.calls.maintain, []);
+    w.day(13);
+    assert.deepEqual(w.calls.maintain, [M_ADDR]);
+    assert.deepEqual(w.of('taskdone'), [
+      {
+        block: 'b',
+        task: r.task,
+        kind: 'maintain',
+      },
+    ]);
+    assert.equal(dss.drone.work('b').used, 0);
+    assert.deepEqual(w.calls.distance, []);
+  });
+
+  test('维护的拒绝原因依序', () => {
+    /** 新开一个世界，摆好后对 addr 派维护，断言被拒且没有排出任务。 */
+    const refuse = (setup, reason, addr) => {
+      const w = world();
+      setup(w);
+      const before = w.dss.task.list('b').length;
+      assert.deepEqual(plain(w.dss.drone.maintain(addr || M_ADDR)), {
+        ok: false,
+        reason,
+      });
+      assert.equal(w.dss.task.list('b').length, before);
+      return w;
+    };
+    const siteM = (w) => {
+      w.M.stop.build = true;
+    };
+    const taskOnM = (w) => {
+      w.dss.task.add('b', {
+        kind: 'maintain',
+        at: [6, 1],
+        days: 5,
+      });
+    };
+    refuse(() => {}, 'no_building', {
+      block: 'b',
+      x: 40,
+      y: 40,
+    });
+    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', {
+      block: 'b',
+      x: 30,
+      y: 30,
+    });
+    refuse(siteM, 'not_ready');
+    refuse(() => {}, 'no_wear', K_ADDR);
+    refuse(taskOnM, 'already');
+    // 工地排在已有任务之前；已有任务排在无人机之前
+    refuse((w) => { siteM(w); taskOnM(w); }, 'not_ready');
+    refuse((w) => { taskOnM(w); setDrones(w, 'work_drone', 3); }, 'already');
+    // 别处的 maintain 任务、本机的别种任务都不算「已有」
+    const other = world();
+    other.dss.task.add('b', {
+      kind: 'maintain',
+      at: [12, 1],
+      days: 5,
+    });
+    other.dss.task.add('b', {
+      kind: 'scan',
+      at: [6, 1],
+      days: 5,
+    });
+    assert.equal(other.dss.drone.maintain(M_ADDR).ok, true);
+
+    const few = refuse((w) => { setDrones(w, 'work_drone', 3); w.spendOk = false; }, 'no_work_drone');
+    assert.deepEqual(few.calls.spend, []);
+    const enough = world();
+    setDrones(enough, 'work_drone', 4);
+    assert.equal(enough.dss.drone.maintain(M_ADDR).ok, true);
+    const broke = refuse((w) => { w.spendOk = false; }, 'compute');
+    assert.deepEqual(broke.calls.spend, [[5000, 'drone']]);
+  });
+
+  test('升级交材料后排读条任务并按格数占工程无人机', () => {
+    const w = world();
+    const { dss } = w;
+    const r = dss.drone.upgrade({
+      block: 'b',
+      x: 2,
+      y: 6,
+    }, K_ADDR);
+    assert.equal(r.ok, true);
+    const cost = {
+      metal: 2,
+    };
+    const dst = {
+      block: 'b',
+    };
+    assert.deepEqual(w.calls.send, [
+      [K_ADDR, dst, cost, { purpose: 'upgrade', dryRun: true }],
+      [K_ADDR, dst, cost, { purpose: 'upgrade' }],
+    ]);
+    assert.deepEqual(plain(dss.task.get('b', r.task)), {
+      kind: 'upgrade',
+      startDay: 10,
+      endDay: 100,
+      at: [0, 5],
+      id: r.task,
+    });
+    assert.equal(dss.drone.work('b').used, 6);
+    assert.equal(dss.drone.cargo('b').used, 0);
+    assert.deepEqual(w.calls.spend, [[500000, 'drone']]);
+    assert.deepEqual(w.calls.plan, []);
+    w.day(99);
+    assert.deepEqual(w.calls.finishUpgrade, []);
+    w.day(100);
+    assert.deepEqual(w.calls.finishUpgrade, [S_ADDR]);
+    assert.equal(dss.task.get('b', r.task), undefined);
+    assert.deepEqual(w.of('taskdone'), [
+      {
+        block: 'b',
+        task: r.task,
+        kind: 'upgrade',
+      },
+    ]);
+    assert.equal(dss.drone.work('b').used, 0);
+  });
+
+  test('升级的拒绝原因依序且拒绝时不扣任何东西', () => {
+    /** 断言这个世界里没有正式（非 dryRun）的 send，也没有多出 upgrade 任务。 */
+    const untouched = (w, before) => {
+      assert.deepEqual(w.calls.send.filter((c) => c[3].dryRun !== true), []);
+      assert.equal(w.dss.task.list('b', { kind: 'upgrade' }).length, before);
+    };
+    /** 新开一个世界，摆好后升级 target，断言被拒。 */
+    const refuse = (setup, reason, target, from) => {
+      const w = world();
+      setup(w);
+      const before = w.dss.task.list('b', { kind: 'upgrade' }).length;
+      const src = from === null ? undefined : (from || K_ADDR);
+      assert.deepEqual(plain(w.dss.drone.upgrade(target || S_ADDR, src)), {
+        ok: false,
+        reason,
+      });
+      untouched(w, before);
+      return w;
+    };
+    /** 新开一个世界，把 seg_t 的升级目标改成 to，断言升级 S 抛 Error。 */
+    const throwsFor = (to, def) => {
+      const w = world();
+      w.types.seg_t.upgrade.to = to;
+      if (def) {
+        w.types[to] = def;
+      }
+      throwsName(() => w.dss.drone.upgrade(S_ADDR, K_ADDR), 'Error');
+      untouched(w, 0);
+      assert.deepEqual(w.calls.spend, []);
+    };
+    const taskOnS = (w) => {
+      w.dss.task.add('b', {
+        kind: 'upgrade',
+        at: [0, 5],
+        days: 5,
+      });
+    };
+    refuse(() => {}, 'no_building', {
+      block: 'b',
+      x: 40,
+      y: 40,
+    });
+    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', {
+      block: 'b',
+      x: 30,
+      y: 30,
+    });
+    refuse(() => {}, 'no_upgrade', M_ADDR);
+    refuse((w) => { w.S.stop.build = true; }, 'not_ready');
+    throwsFor('nope');
+    throwsFor('seg_wide', {
+      w: 4,
+      h: 2,
+    });
+    throwsFor('seg_high', {
+      w: 3,
+      h: 3,
+    });
+    throwsFor('seg_box', {
+      w: 3,
+      h: 2,
+      slots: 4,
+    });
+    // 目标已登记且尺寸、格数都相同：放行
+    const same = world();
+    same.types.seg_t.upgrade.to = 'seg_done';
+    same.types.seg_done = {
+      w: 3,
+      h: 2,
+    };
+    assert.equal(same.dss.drone.upgrade(S_ADDR, K_ADDR).ok, true);
+
+    refuse((w) => { w.tree.b.state = 'available'; }, 'not_open');
+    refuse(taskOnS, 'already');
+    // 区块没开排在已有任务之前；已有任务排在来源之前
+    refuse((w) => { taskOnS(w); w.tree.b.state = 'available'; }, 'not_open');
+    refuse(taskOnS, 'already', S_ADDR, null);
+    const noSource = refuse(() => {}, 'no_source', S_ADDR, null);
+    assert.deepEqual(noSource.calls.send, []);
+    const missing = refuse((w) => {
+      w.sendResult = (opts) => (opts.dryRun ? {
+        ok: false,
+        reason: 'missing_items',
+      } : {
+        ok: true,
+        freight: 0,
+      });
+      setDrones(w, 'work_drone', 5);
+    }, 'missing_items');
+    assert.deepEqual(missing.calls.spend, []);
+    const few = refuse((w) => { setDrones(w, 'work_drone', 5); w.spendOk = false; }, 'no_work_drone');
+    assert.deepEqual(few.calls.spend, []);
+    const broke = refuse((w) => { w.spendOk = false; }, 'compute');
+    assert.deepEqual(broke.calls.spend, [[500000, 'drone']]);
+
+    // 不要材料也不要算力的升级：不给 from 也行，不调 send 与 spend
+    const free = world();
+    free.types.seg_free = {
+      w: 1,
+      h: 1,
+      upgrade: {
+        cost: {},
+        tokens: 0,
+        days: 3,
+        to: null,
+      },
+    };
+    free.put('b', 'seg_free', 20, 20);
+    const r = free.dss.drone.upgrade({
+      block: 'b',
+      x: 20,
+      y: 20,
+    });
+    assert.equal(r.ok, true);
+    assert.equal(free.dss.task.get('b', r.task).endDay, 13);
+    assert.deepEqual(free.calls.send, []);
+    assert.deepEqual(free.calls.spend, []);
+  });
+
+  test('任务与作业随存档往返并读档后照常结算', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    dss.task.add('b', {
+      kind: 'maintain',
+      at: [6, 1],
+      days: 3,
+    });
+    assert.equal(dss.job.operate(T_ADDR).end, 15);
+    const work = plain(dss.drone.work('b'));
+    const cargo = plain(dss.drone.cargo('b'));
+    assert.equal(work.used, 4);
+    assert.equal(cargo.used, 1);
+
+    w.roundtrip();
+    dss.emit('load', {
+      version: 1,
+    });
+    assert.deepEqual(w.of('jobdone'), []);
+    assert.deepEqual(plain(dss.drone.work('b')), work);
+    assert.deepEqual(plain(dss.drone.cargo('b')), cargo);
+    w.day(13);
+    assert.deepEqual(w.calls.maintain, [M_ADDR]);
+    assert.deepEqual(w.of('jobdone'), []);
+    w.day(15);
+    assert.deepEqual(w.of('jobdone').map((p) => p.type), ['kiln']);
+    assert.deepEqual(plain(w.T.job.out), {
+      metal: 1,
+    });
+  });
+
+  test('开工产出取按格产出', () => {
+    const w = withRecipes(world());
+    const { dss } = w;
+    w.types.miner_t = {
+      w: 2,
+      h: 2,
+      hp: 5,
+      buildDays: 5,
+      cost: {
+        metal: 10,
+      },
+      yieldTag: 'vein',
+    };
+    const R = w.put('b', 'miner_t', 20, 1);
+    const R_ADDR = {
+      block: 'b',
+      x: 20,
+      y: 1,
+    };
+    dss.recipe.register('miner_t', { tokens: 5000, in: {}, out: {} });
+    const mixed = {
+      ore: 2,
+      rare_ore: 2,
+    };
+    w.yields['b:20,1'] = {
+      ...mixed,
+    };
+    assert.equal(dss.job.operate({ block: 'b', x: 21, y: 2 }).ok, true);
+    assert.deepEqual(plain(R.job.out), mixed);
+    assert.deepEqual(plain(R.job.in), {});
+    assert.deepEqual(w.of('jobstart')[0].out, mixed);
+    assert.deepEqual(w.calls.yieldOut, [[R_ADDR, {}]]);
+    assert.deepEqual(w.calls.plan, [[5000, 'job']]);
+    assert.equal(dss.drone.cargo('b').used, 1);
+
+    // 对照：没有按格产出的机器，产出就是配方 out
+    assert.equal(dss.job.operate(M_ADDR).ok, true);
+    assert.deepEqual(plain(w.M.job.out), {
+      metal: 2,
+    });
+    assert.deepEqual(w.calls.yieldOut[1], [M_ADDR, { metal: 2 }]);
+    assert.equal(w.calls.plan.length, 2);
+
+    dss.time.day = 30;
+    w.yields['b:20,1'] = null;
+    assert.deepEqual(plain(dss.job.operate(R_ADDR)), {
+      ok: false,
+      reason: 'no_yield',
+      collected: mixed,
+    });
+    assert.equal(R.job, undefined);
+    assert.equal(w.has('rare_ore'), 2);
+    assert.equal(w.calls.plan.length, 2);
+    assert.deepEqual(w.calls.take, [{}, { ore: 4 }]);
+  });
+
+  test('配方的 ID 就是机器类型且带运行方式', () => {
+    const w = withRecipes(world());
+    const { dss, logs } = w;
+    const pick = (r) => [r.id, r.mode, r.days, r.tokens];
+    assert.equal(dss.recipe.of('smelter'), dss.recipe.get('smelter'));
+    assert.deepEqual(pick(dss.recipe.of('smelter')), ['smelter', 'month', 0, 10000]);
+    assert.deepEqual(pick(dss.recipe.of('kiln')), ['kiln', 'timer', 3, 3000]);
+    assert.equal(dss.recipe.register('free_m', { out: { ore: 1 } }).tokens, 0);
+    assert.equal(dss.recipe.has('free_m'), true);
+    assert.equal(dss.recipe.has('no_such_machine'), false);
+
+    // 改配方之前先开工：配方只在开工时读
+    assert.equal(dss.job.operate(M_ADDR).ok, true);
+    const mJob = plain(w.M.job);
+
+    assert.deepEqual(logs.warn, []);
+    dss.recipe.register('smelter', { in: { ore: 1 }, out: { metal: 1 } });
+    assert.deepEqual(plain(dss.recipe.of('smelter').in), {
+      ore: 1,
+    });
+    assert.deepEqual(plain(dss.recipe.ids()), ['smelter', 'kiln', 'free_m']);
+    assert.equal(logs.warn.filter((a) => String(a[0]).includes('smelter')).length, 1);
+    assert.equal(dss.recipe.of('no_such_machine'), undefined);
+    assert.deepEqual(plain(dss.recipe.register('future_machine', { out: { ore: 1 } }).in), {});
+
+    throwsName(() => dss.recipe.register('r_bad1', { out: [1] }), 'TypeError');
+    throwsName(() => dss.recipe.register('r_bad2', { in: 3 }), 'TypeError');
+    throwsName(() => dss.recipe.register('r_bad3', { mode: 'weekly' }), 'TypeError');
+    throwsName(() => dss.recipe.register('r_bad4', { mode: 'timer', days: 'x' }), 'TypeError');
+    throwsName(() => dss.recipe.register('r_bad5', { tokens: 'x' }), 'TypeError');
+    throwsName(() => dss.recipe.register('r_bad6', { tokens: -1 }), 'RangeError');
+    throwsName(() => dss.recipe.register('r_bad7', { tokens: 1.5 }), 'RangeError');
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+      assert.equal(dss.recipe.has('r_bad' + n), false, 'r_bad' + n);
+    }
+
+    dss.recipe.set('smelter', 'mode', 'timer');
+    dss.recipe.set('smelter', 'days', 2);
+    dss.recipe.set('smelter', 'tokens', 8000);
+    assert.deepEqual(pick(dss.recipe.of('smelter')), ['smelter', 'timer', 2, 8000]);
+    assert.deepEqual(plain(w.M.job), mJob);
+    assert.deepEqual(mJob, {
+      start: 10,
+      end: 30,
+      in: {
+        ore: 4,
+      },
+      out: {
+        metal: 2,
+      },
+    });
+  });
+});
