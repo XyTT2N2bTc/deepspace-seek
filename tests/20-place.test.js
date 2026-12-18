@@ -537,11 +537,11 @@ function audit(sources, edges) {
     if (real.join() !== want.join()) {
       bad.push(e.entry + ' 的调用方与表不符：表 [' + want.join() + ']，源 [' + real.join() + ']');
     }
-    const hits = lines.filter((l) => (!e.files || e.files.includes(l.file)) && e.raw.test(l.text));
-    if (!hits.some((l) => l.fn === e.entry)) {
+    const found = lines.filter((l) => (!e.files || e.files.includes(l.file)) && e.raw.test(l.text));
+    if (!found.some((l) => l.fn === e.entry)) {
       bad.push(e.entry + ' 体内没有裸写法：' + e.what);
     }
-    for (const l of hits.filter((h) => h.fn !== e.entry)) {
+    for (const l of found.filter((h) => h.fn !== e.entry)) {
       bad.push(e.entry + ' 的裸写法出现在入口之外：' + l.fn + '｜' + l.text.trim());
     }
   }
