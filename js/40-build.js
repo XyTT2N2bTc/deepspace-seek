@@ -10,8 +10,10 @@
 //   耐久 [P1]：wear(addr, n)、maintain(addr)、wearAll()（每月固定磨损）
 //   按格产出 [P1]：yieldCells(addr)、yieldCount(addr)、yieldOut(addr, perCell)
 //   扫描与升级 [P1]：scan(addr, target)、finishUpgrade(addr)
+//   储电 [P2]：charge(addr, amount)、drain(addr, amount)
+//   核心转移与拆区块 [P2]：move(addr, nx, ny)、removeBlock(block, to, opts)
 //   cfg 键：buildFactorTiles、scanDays、scanSlots
-//   事件（发出）：build、buildready、unbuild（via 'single'）、buildstop、buildmaintain、buildupgrade；（处理）load、month
+//   事件（发出）：build、buildready、unbuild（via 'single' 与 'block'）、buildstop、buildmaintain、buildupgrade、buildcharge、buildmove、blockremove；（处理）load、month
 // [覆盖与扩展点] 后人怎么扩展本文件：
 //   - 加建筑：在后加载的新文件里从模板或已有建筑抄一份，一个字段一行、带尾逗号，嵌套对象逐行展开：
 //       dss.build.extend('building_template', 'my_house', {
@@ -29,7 +31,7 @@
 //       dss.build.distanceFactor = function (block, x, y) { return 1; };
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 //   - 登记行被注释掉的建筑类型：存档里的实例原地保留、转为空闲（不工作、不磨损），可拆（只返还容器内容），读档时告警一次。
-// [本棒未写的档] P2 尚未写（本文件按 P0 → P1 → P2 分档追加）。
+// [本棒未写的档] 无（P0/P1/P2 全完成）。电网结算、修正栈、放地板本棒不做（不属于本块任何一档），没有为它们留占位。
 // 三份数据：初始副本（dss.build.registry，只由载入期的 register、extend、set 写）→ 生效定义（dss.build.defs，预先算好，读取 O(1)）；抄录来源（dss.build.sources）。
 // 建筑实例只存状态（type、hp、power、stop、inv、job），存在区块 building 层的左上角格里；定义永远从登记读。
 // 运行期依赖：dss.grid、dss.place、dss.layer（地点与网格）、dss.item、dss.wormhole、dss.compute.spend、dss.time.day、dss.task.add、dss.drone.work/cargo/workNeed/cargoNeed。
@@ -876,4 +878,161 @@ dss.build.finishUpgrade = function (addr) {
   }
   dss.emit('buildupgrade', { block: g.block, x: g.x, y: g.y, type: g.type, to });
   return true;
+};
+
+// —— [P2] 自带储电（电网本棒不结算；这里只管单座建筑的 power 读写）——
+
+/**
+ * [P2] 充电：实收 min(amount, 定义的 powerCap − 当前储电)；实收大于 0 时 emit('buildcharge', { block, x, y, amount: 实收 })。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {number} amount 非负整数（单位：电），否则 throw RangeError
+ * @returns {number} 实收的电；没有建筑或 powerCap 为 0 时为 0
+ */
+dss.build.charge = function (addr, amount) {
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new RangeError('[dss.build] 电量须为非负整数：' + String(amount));
+  }
+  const g = dss.build.get(addr);
+  if (!g) {
+    return 0;
+  }
+  const got = Math.max(0, Math.min(amount, dss.build.field(g.type, 'powerCap') - g.obj.power));
+  if (got > 0) {
+    g.obj.power += got;
+    dss.emit('buildcharge', { block: g.block, x: g.x, y: g.y, amount: got });
+  }
+  return got;
+};
+
+/**
+ * [P2] 用电：取走 min(amount, 当前储电)，不发事件。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {number} amount 非负整数（单位：电），否则 throw RangeError
+ * @returns {number} 实际取到的电；没有建筑为 0
+ */
+dss.build.drain = function (addr, amount) {
+  if (!Number.isInteger(amount) || amount < 0) {
+    throw new RangeError('[dss.build] 电量须为非负整数：' + String(amount));
+  }
+  const g = dss.build.get(addr);
+  if (!g) {
+    return 0;
+  }
+  const got = Math.min(amount, g.obj.power);
+  g.obj.power -= got;
+  return got;
+};
+
+// —— [P2] 核心转移与拆区块 ——
+
+/**
+ * [P2] 在区块内转移虫洞核心（即时、免费；别的建筑不能挪）。容器与状态原样带走。
+ * 检查顺序与 reason：
+ *  1. 没有建筑 → 'no_building'；类型未登记或不是虫洞核心 → 'not_movable'
+ *  2. 新位置几何上放不下（忽略自己原来的占格）→ 'blocked'
+ *  3. 新位置的格子标签不满足 requires、forbids、requiresAny → { reason: 'tags', missing, forbidden }
+ * 执行：清旧位、把同一个状态对象写到新位；emit('buildmove', { block, type, from: [x, y], to: [nx, ny] })。
+ * @param {{ block: string, x: number, y: number }} addr 虫洞核心
+ * @param {number} nx 新的左上角
+ * @param {number} ny 新的左上角
+ * @returns {{ ok: true, addr: { block: string, x: number, y: number } }
+ *         | { ok: false, reason: 'no_building'|'not_movable'|'blocked' }
+ *         | { ok: false, reason: 'tags', missing: string[], forbidden: string[] }}
+ */
+dss.build.move = function (addr, nx, ny) {
+  const g = dss.build.get(addr);
+  if (!g) {
+    return { ok: false, reason: 'no_building' };
+  }
+  if (!dss.build.known(g.type) || !dss.build.field(g.type, 'core')) {
+    return { ok: false, reason: 'not_movable' };
+  }
+  const w = dss.build.field(g.type, 'w');
+  const h = dss.build.field(g.type, 'h');
+  const layer = dss.build.field(g.type, 'layer');
+  if (!dss.grid.canPlace(g.block, nx, ny, w, h, { ignore: [g.x, g.y], layer })) {
+    return { ok: false, reason: 'blocked' };
+  }
+  const rule = {
+    requires: dss.build.field(g.type, 'requires'),
+    forbids: dss.build.field(g.type, 'forbids'),
+    requiresAny: dss.build.field(g.type, 'requiresAny'),
+  };
+  const fit = dss.layer.match(g.block, dss.build.field(g.type, 'readLayers'), nx, ny, w, h, rule);
+  if (!fit.ok) {
+    return { ok: false, reason: 'tags', missing: fit.missing, forbidden: fit.forbidden };
+  }
+  const obj = dss.grid.clear(g.block, g.x, g.y, layer);
+  dss.grid.put(g.block, nx, ny, w, h, obj, layer);
+  dss.emit('buildmove', { block: g.block, type: g.type, from: [g.x, g.y], to: [nx, ny] });
+  return { ok: true, addr: { block: g.block, x: nx, y: ny } };
+};
+
+/**
+ * [P2] 拆除整个区块（两步式确认，没有销毁选项）：区块里每座建筑的返还（见 refund，作业不退）汇成一池，
+ * 从池里付运费后经虫洞送进 to 指的虫洞核心，然后区块回到 available。
+ * 检查顺序与 reason：
+ *  1. 区块不是 open → 'not_open'
+ *  2. 区块带标签 no_remove_block（判定走 dss.tag.match，包掉该标签的登记行即放开）→ 'protected'
+ *  3. to 不是虫洞核心，或就在本区块 → 'bad_target'
+ *  4. 池里的能量块不够付运费 → 'freight'；目标核心放不下 → 'no_room'（附放不下的清单 overflow）
+ *  5. 没带 opts.confirm → 'confirm'（附清单 manifest：buildings 要拆的建筑、items 送到的物品、freight 运费；不改任何状态）
+ * 执行：每座建筑 emit('unbuild', { …, via: 'block' })；正式运输（发 wormhole，purpose 'unbuild_block'）；dss.place.close(block)；
+ * emit('blockremove', { block, to: to.block, items, freight })。
+ * @param {string} block 要拆的区块
+ * @param {{ block: string, x: number, y: number }} to 接收物品的虫洞核心（别的区块）
+ * @param {{ confirm?: boolean }} [opts] confirm：确认执行
+ * @returns {{ ok: true, items: Record<string, number>, freight: number }
+ *         | { ok: false, reason: 'not_open'|'protected'|'bad_target'|'freight' }
+ *         | { ok: false, reason: 'no_room', overflow: Record<string, number> }
+ *         | { ok: false, reason: 'confirm', manifest: { buildings: Array<{ x: number, y: number, type: string }>, items: Record<string, number>, freight: number } }}
+ */
+dss.build.removeBlock = function (block, to, opts) {
+  dss.build.checkAddr(to);
+  if (typeof dss.place.close !== 'function') {
+    throw new Error('[dss.build] removeBlock 需要 dss.place.close');
+  }
+  if (dss.place.state(block) !== 'open') {
+    return { ok: false, reason: 'not_open' };
+  }
+  if (!dss.tag.match(dss.place.tags(block), { forbids: ['no_remove_block'] }).ok) {
+    return { ok: false, reason: 'protected' };
+  }
+  if (to.block === block || !dss.wormhole.isCore(to)) {
+    return { ok: false, reason: 'bad_target' };
+  }
+  /** @type {Record<string, number>} */
+  const pool = {};
+  const parts = dss.build.list({ block }).map((e) => ({ x: e.x, y: e.y, type: e.type, returned: dss.build.refund(e) }));
+  for (const p of parts) {
+    for (const id of Object.keys(p.returned)) {
+      pool[id] = (pool[id] || 0) + p.returned[id];
+    }
+  }
+  const energy = dss.cfg.energyItem;
+  const freight = dss.wormhole.freight(block, to.block);
+  const items = { ...pool };
+  if ((pool[energy] || 0) > freight) {
+    items[energy] = pool[energy] - freight;
+  } else {
+    delete items[energy];
+  }
+  const slots = Object.keys(pool).reduce((n, id) => n + Math.ceil(pool[id] / dss.item.stackOf(id)), 0);
+  const src = { block, c: dss.item.container(slots) };
+  dss.item.addMany(src.c, pool);
+  const dry = dss.wormhole.send(src, to, items, { purpose: 'unbuild_block', dryRun: true });
+  if (!dry.ok) {
+    return dry.reason === 'no_room' ? { ok: false, reason: 'no_room', overflow: dry.overflow } : { ok: false, reason: dry.reason };
+  }
+  if (!(opts && opts.confirm)) {
+    const buildings = parts.map((p) => ({ x: p.x, y: p.y, type: p.type }));
+    return { ok: false, reason: 'confirm', manifest: { buildings, items, freight } };
+  }
+  for (const p of parts) {
+    dss.emit('unbuild', { block, x: p.x, y: p.y, type: p.type, returned: p.returned, destroyed: {}, via: 'block' });
+  }
+  dss.wormhole.send(src, to, items, { purpose: 'unbuild_block' });
+  dss.place.close(block);
+  dss.emit('blockremove', { block, to: to.block, items, freight });
+  return { ok: true, items, freight };
 };
