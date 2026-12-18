@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { load, plain, ROOT } = require('./_harness.js');
+const { load, plain, logHas, ROOT } = require('./_harness.js');
 
 /** 载入核心（Background）。 */
 function core() {
@@ -18,12 +18,22 @@ function core() {
 }
 
 /**
- * 日志条目是否含某段文本。
- * @param {any[]} entry
- * @param {string} s
+ * 记下 newgame 与 boot 两个事件的到达顺序和 boot 的 payload（两个 boot 场景共用）。
+ * @param {any} dss
+ * @returns {{ names: string[], boot: any }} boot 在事件到达前为 null
  */
-function has(entry, s) {
-  return entry.map(String).join(' ').includes(s);
+function watchBoot(dss) {
+  /** @type {{ names: string[], boot: any }} */
+  const seen = {
+    names: [],
+    boot: null,
+  };
+  dss.on('newgame', () => seen.names.push('newgame'));
+  dss.on('boot', (p) => {
+    seen.names.push('boot');
+    seen.boot = p;
+  });
+  return seen;
 }
 
 test('核心载入后提供 dss 命名空间与 cfg', () => {
@@ -55,7 +65,7 @@ test('登记表同 ID 再登记后者覆盖并告警', () => {
   assert.equal(t.get('a_box').v, 2);
   assert.deepEqual(plain(t.ids()), ['a_box', 'b_box']);
   assert.equal(logs.warn.length, 1);
-  assert.ok(has(logs.warn[0], 'a_box'));
+  assert.ok(logHas(logs.warn[0], 'a_box'));
 });
 
 test('登记表按点路径改一个键且只在载入期可用', () => {
@@ -76,7 +86,7 @@ test('登记表按点路径改一个键且只在载入期可用', () => {
   assert.equal(t.get('a_box').color, 'red');
   assert.deepEqual(plain(t.get('a_box').extra), { n: 1 });
   assert.equal(logs.warn.length, 2);
-  assert.ok(logs.warn.every((w) => has(w, 'a_box')));
+  assert.ok(logs.warn.every((w) => logHas(w, 'a_box')));
   assert.throws(() => t.set('nope', 'size', 1), { name: 'Error' });
   assert.throws(() => t.set('a_box', '', 1), { name: 'TypeError' });
   assert.throws(() => t.set('a_box', 'cost..metal', 1), { name: 'TypeError' });
@@ -112,7 +122,7 @@ test('事件按挂入顺序分发并隔离出错的处理函数', () => {
   assert.deepEqual(rec, ['f1', 'f3']);
   assert.equal(got.n, 1);
   assert.equal(logs.error.length, 1);
-  assert.ok(has(logs.error[0], 'ping'));
+  assert.ok(logHas(logs.error[0], 'ping'));
 });
 
 test('off 移除处理函数且分发中的增删不影响本次分发', () => {
@@ -173,7 +183,7 @@ test('未登记的标签在判定里当作不存在并只告警一次', () => {
   assert.deepEqual(m(['vacuum'], { requires: ['vacuum', 'gone'] }), { ok: true });
   assert.deepEqual(m(['gone'], { forbids: ['gone'] }), { ok: true });
   assert.equal(logs.warn.length, 1);
-  assert.ok(has(logs.warn[0], 'gone'));
+  assert.ok(logHas(logs.warn[0], 'gone'));
   assert.equal(logs.error.length, 0);
   dss.tag.register('gone', {});
   assert.deepEqual(m(['gone'], { forbids: ['gone'] }), { ok: false, missing: [], forbidden: ['gone'] });
@@ -183,7 +193,7 @@ test('warnOnce 同一个键只告警一次', () => {
   const { dss, logs } = core();
   assert.equal(dss.warnOnce('build:old_mill', '类型未登记', 'old_mill'), true);
   assert.equal(logs.warn.length, 1);
-  assert.ok(has(logs.warn[0], 'old_mill'));
+  assert.ok(logHas(logs.warn[0], 'old_mill'));
   assert.equal(dss.warnOnce('build:old_mill', '…'), false);
   assert.equal(logs.warn.length, 1);
   assert.equal(dss.warnOnce('task:x', '…'), true);
@@ -194,41 +204,29 @@ test('warnOnce 同一个键只告警一次', () => {
 test('boot 在无存档时重置并发 newgame 与 boot', () => {
   const { dss, ctx, logs } = core();
   let resets = 0;
-  const ev = [];
-  let bootPayload = null;
   dss.save.load = () => false;
   dss.save.reset = () => {
     resets += 1;
   };
-  dss.on('newgame', () => ev.push('newgame'));
-  dss.on('boot', (p) => {
-    ev.push('boot');
-    bootPayload = p;
-  });
+  const seen = watchBoot(dss);
   assert.equal(typeof ctx.requestAnimationFrame, 'undefined');
   dss.boot();
-  assert.deepEqual(ev, ['newgame', 'boot']);
-  assert.equal(bootPayload.loaded, false);
+  assert.deepEqual(seen.names, ['newgame', 'boot']);
+  assert.equal(seen.boot.loaded, false);
   assert.equal(resets, 1);
   assert.equal(logs.error.length, 0);
   dss.boot();
   assert.equal(logs.warn.length, 1);
-  assert.deepEqual(ev, ['newgame', 'boot']);
+  assert.deepEqual(seen.names, ['newgame', 'boot']);
 });
 
 test('boot 在读档成功时只发 boot', () => {
   const { dss } = core();
-  const ev = [];
-  let bootPayload = null;
   dss.save.load = () => true;
-  dss.on('newgame', () => ev.push('newgame'));
-  dss.on('boot', (p) => {
-    ev.push('boot');
-    bootPayload = p;
-  });
+  const seen = watchBoot(dss);
   dss.boot();
-  assert.deepEqual(ev, ['boot']);
-  assert.equal(bootPayload.loaded, true);
+  assert.deepEqual(seen.names, ['boot']);
+  assert.equal(seen.boot.loaded, true);
 });
 
 // —— 静态扫描门禁（final/interfaces.md §1 第 10、14 条，§17）——
@@ -270,51 +268,32 @@ function dropTail(s) {
 }
 
 /**
- * 从 s[start] 的开括号起找配对位置；本行内配不上返回 -1。
- * @param {string} s
- * @param {number} start
+ * 一行里的代码部分：去掉字符串内容与行尾 // 注释（各门禁查找与配平都先过它）。
+ * @param {string} line
+ * @returns {string}
  */
-function matchClose(s, start) {
-  const open = '([{';
-  const close = ')]}';
-  const stack = [];
-  for (let i = start; i < s.length; i += 1) {
-    const c = s[i];
-    if (open.includes(c)) {
-      stack.push(close[open.indexOf(c)]);
-    } else if (close.includes(c)) {
-      if (stack.pop() !== c) {
-        return -1;
-      }
-      if (stack.length === 0) {
-        return i;
-      }
-    }
-  }
-  return -1;
+function codeOf(line) {
+  return dropTail(stripStrings(line));
 }
 
+/** 开括号，与 CLOSE 里同下标的闭括号成对。 */
+const OPEN = '([{';
+const CLOSE = ')]}';
+
 /**
- * 一段文本是否括号配平。
+ * 一段文本是否括号配平（种类与次序都对得上，且全部闭合）。
  * @param {string} s
  */
 function balanced(s) {
-  let d = 0;
   const stack = [];
-  const open = '([{';
-  const close = ')]}';
   for (const c of s) {
-    if (open.includes(c)) {
-      stack.push(close[open.indexOf(c)]);
-      d += 1;
-    } else if (close.includes(c)) {
-      if (stack.pop() !== c) {
-        return false;
-      }
-      d -= 1;
+    if (OPEN.includes(c)) {
+      stack.push(CLOSE[OPEN.indexOf(c)]);
+    } else if (CLOSE.includes(c) && stack.pop() !== c) {
+      return false;
     }
   }
-  return d === 0;
+  return stack.length === 0;
 }
 
 /**
@@ -322,17 +301,28 @@ function balanced(s) {
  * @param {string} s
  */
 function topComma(s) {
-  let d = 0;
+  let depth = 0;
   for (const c of s) {
-    if ('([{'.includes(c)) {
-      d += 1;
-    } else if (')]}'.includes(c)) {
-      d -= 1;
-    } else if (c === ',' && d === 0) {
+    if (OPEN.includes(c)) {
+      depth += 1;
+    } else if (CLOSE.includes(c)) {
+      depth -= 1;
+    } else if (c === ',' && depth === 0) {
       return true;
     }
   }
   return false;
+}
+
+/**
+ * 门禁报告里的一条问题：「文件:行号 说明」（四个检查函数共用这一种格式）。
+ * @param {string} file
+ * @param {number} i 行下标（从 0 起）
+ * @param {string} msg
+ * @returns {string}
+ */
+function issue(file, i, msg) {
+  return file + ':' + (i + 1) + ' ' + msg;
 }
 
 /** 是否是纯注释行（// 、JSDoc 的 /** 与 * 行）。 */
@@ -352,13 +342,13 @@ const EMPTY_VALUES = ['0', '0.0', 'false', '[]', '{}', 'null', '\'\'', '""'];
 function checkDefStyle(text, file) {
   const lines = text.split('\n');
   const bad = [];
-  const say = (i, msg) => bad.push(file + ':' + (i + 1) + ' ' + msg);
+  const say = (i, msg) => bad.push(issue(file, i, msg));
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i];
     if (isCommentLine(raw)) {
       continue;
     }
-    const s = dropTail(stripStrings(raw));
+    const s = codeOf(raw);
     const cfgSet = s.match(/dss\.cfg\.[\w$]+\s*=(?!=)/g) || [];
     if (cfgSet.length > 1) {
       say(i, '一行多处 dss.cfg 赋值');
@@ -374,8 +364,9 @@ function checkDefStyle(text, file) {
     if (calls.length > 1) {
       say(i, '一行多条 register/set');
     }
-    const at = /** @type {number} */ (calls[0].index) + calls[0][1].length + 1;
-    if (matchClose(s, at) < 0 || !balanced(s.slice(at))) {
+    // 从调用的开括号起到行尾须配平：开括号在本行闭合，其后也没有多出来的括号
+    const open = /** @type {number} */ (calls[0].index) + calls[0][1].length + 1;
+    if (!balanced(s.slice(open))) {
       say(i, '短定义未在本行闭合或括号不配平');
     }
     if (raw.includes('*/')) {
@@ -394,8 +385,8 @@ function checkDefStyle(text, file) {
  * @returns {number}
  */
 function checkBuildBlock(lines, start, file, bad) {
-  const say = (i, msg) => bad.push(file + ':' + (i + 1) + ' ' + msg);
-  const head = dropTail(stripStrings(lines[start])).trimEnd();
+  const say = (i, msg) => bad.push(issue(file, i, msg));
+  const head = codeOf(lines[start]).trimEnd();
   if (!head.endsWith('{')) {
     say(start, '建筑定义开头行不以 { 结尾（一行写完）');
     return start;
@@ -412,7 +403,7 @@ function checkBuildBlock(lines, start, file, bad) {
     if (raw.includes('dss.cfg.')) {
       say(i, '建筑字段引用 dss.cfg');
     }
-    const s = dropTail(stripStrings(raw)).trim();
+    const s = codeOf(raw).trim();
     if (depth === 0 && s === '});') {
       if (template && descCount !== 1) {
         say(start, 'building_template 须恰有一行 desc，实有 ' + descCount);
@@ -477,9 +468,9 @@ function checkDefRead(text, file) {
     if (file === 'js/40-build.js' && raw.trimEnd().endsWith('// dss:def-raw')) {
       return;
     }
-    const s = dropTail(stripStrings(raw));
+    const s = codeOf(raw);
     if (/dss\.build\.def\(/.test(s) || /\.def\./.test(s) || /\.def\[/.test(s) || /\{[^}]*\bdef\b[^}]*\}\s*=(?!=)/.test(s)) {
-      bad.push(file + ':' + (i + 1) + ' 直接读建筑定义字段');
+      bad.push(issue(file, i, '直接读建筑定义字段'));
     }
   });
   return bad;
@@ -503,7 +494,7 @@ function checkJsDoc(text, file) {
       j -= 1;
     }
     if (j < 0 || !lines[j].trimEnd().endsWith('*/')) {
-      bad.push(file + ':' + (i + 1) + ' 公开函数缺 JSDoc');
+      bad.push(issue(file, i, '公开函数缺 JSDoc'));
     }
   });
   return bad;
