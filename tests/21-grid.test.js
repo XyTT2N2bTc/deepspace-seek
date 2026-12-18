@@ -113,10 +113,13 @@ describe('@P0', () => {
     assert.equal(dss.tag.has('floor'), true);
     assert.equal(dss.tag.has('building'), true);
     assert.throws(() => dss.layer.register('pipe', { generated: false }), { name: 'TypeError' });
+    assert.throws(() => dss.layer.register('pipe', { tag: '' }), { name: 'TypeError' });
     assert.equal(dss.layer.has('pipe'), false);
     dss.layer.register('pipe', { tag: 'pipe' });
     assert.equal(dss.layer.ids().at(-1), 'pipe');
     assert.equal(dss.layer.get('pipe').generated, false);
+    dss.layer.set('pipe', 'tag', 'building');
+    assert.equal(dss.layer.get('pipe').tag, 'building');
   });
 
   test('地板层的格子标签取地板种类声明的否则逐级缺省', () => {
@@ -292,6 +295,8 @@ describe('@P0', () => {
     assert.equal(other.dss.tag.has('building'), false);
     other.dss.grid.put('blk', 1, 0, 2, 2, st('relay'));
     assert.equal(other.dss.grid.canPlace('blk', 0, 0, 2, 1), true);
+    assert.equal(other.dss.grid.canPlace('stn', 4, 4, 1, 1), false);
+    assert.equal(other.dss.grid.canPlace('blk', 4, 0, 1, 1), false);
     assert.equal(other.logs.warn.length, 1);
     assert.equal(count(other.logs.warn, 'building'), 1);
   });

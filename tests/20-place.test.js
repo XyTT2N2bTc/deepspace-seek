@@ -195,6 +195,8 @@ describe('@P0', () => {
     assert.throws(() => p.ground('planet'), { name: 'TypeError' });
     assert.equal(p.ground('stn'), p.ground('stn'));
     dss.area.register('dk2', { block: 'stn', x: 3, y: 5, w: 1, h: 1, floor: 'deck' });
+    assert.equal(dss.area.has('dk2'), true);
+    assert.equal(dss.area.has('unregistered'), false);
     dss.area.register('hole', { block: 'stn', x: 0, y: 0, w: 1, h: 1, floor: null });
     assert.equal(p.ground('stn').floor[5][3], 'deck');
     assert.equal(p.ground('stn').floor[0][0], null);
@@ -205,7 +207,12 @@ describe('@P0', () => {
     assert.equal(p.ground('stn').floor[5][3], 'void2');
     const beforePlace = p.ground('stn');
     p.set('stn', 'name', '站');
+    assert.equal(p.get('stn').name, '站');
     assert.notEqual(p.ground('stn'), beforePlace);
+    const beforeFloor = p.ground('stn');
+    dss.floor.set('deck', 'tags', ['powered']);
+    assert.deepEqual(plain(dss.floor.get('deck').tags), ['powered']);
+    assert.notEqual(p.ground('stn'), beforeFloor);
     assert.throws(() => dss.area.register('a_bad', { block: 'stn', x: 0, y: 0, w: 1, h: 1, floor: 3 }), { name: 'TypeError' });
     dss.area.register('a_big', { block: 'stn', x: 5, y: 5, w: 2, h: 2, floor: 'deck' });
     assert.throws(() => p.generate('stn'), { name: 'RangeError' });
