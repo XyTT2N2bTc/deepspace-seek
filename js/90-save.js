@@ -132,8 +132,8 @@ dss.save.restore = function (root) {
  * @returns {void}
  */
 dss.save.reset = function () {
-  // 无原型的空对象：任何键（含 constructor 这类 Object.prototype 上有的名字）读出来都是 undefined
-  dss.save.applyTree(undefined, Object.create(null));
+  // 空 global：applyTree 只认自有键，每个提供者（含键叫 constructor 的）收到的都是 undefined
+  dss.save.applyTree(undefined, {});
 };
 
 /**

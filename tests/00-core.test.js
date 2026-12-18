@@ -408,6 +408,13 @@ test('boot 开启主循环：每帧发 tick、dt 封顶，pagehide 时存档', (
   listeners[0][1]();
   assert.equal(saves, 1);
   assert.equal(logs.error.length, 0);
+  // 加固（interfaces.md §2.5 第 4 步「dt 为与上帧的毫秒差」；终轮变异 N04b 存活）：浏览器里首帧时间戳通常是几千毫秒，首帧没有上一帧，dt 是 0，不是与 0 的差
+  const late = core();
+  late.dss.requestFrame = () => undefined;
+  late.dss.on('tick', (p) => dts.push(p.dt));
+  late.dss.frame(5000);
+  late.dss.frame(5016);
+  assert.deepEqual(dts.slice(6), [0, 16]);
 });
 
 // —— 静态扫描门禁（final/interfaces.md §1 第 10、14 条，§17）——
@@ -752,9 +759,11 @@ test('源文件的定义写法：短定义一行一条、建筑一个字段一�
     assert.deepEqual(checkDefStyle(text, 'bad.js'), want, name);
   }
   // 加固：以下正例各验一处「不误报」（A.feature「缺陷不在时不误报」）——字符串里的括号与 // 不算代码（清洁者报告 U-gate-strip-insensitive；独立审查 F-A-6）；
+  // 转义引号后的括号仍在字符串里（终轮变异 N16 存活：scan 不跳过转义字符时原先仍绿）；
   // 行尾注释里的调用不算第二条；纯注释行里的示例调用不查（派工备注 9：门禁 1 跳过纯注释行的口径协调者接受）；建筑字段行尾逗号后可跟 // 注释
   const moreGood = [
     'dss.item.register(\'half\', { name: \'半个括号 ( 在字符串里\' });',
+    'dss.item.register(\'esc\', { name: \'转义引号 \\\' 之后的 ( 仍在字符串里\' });',
     'dss.tag.register(\'a\', {}); // 旧写法：dss.tag.register(\'b\', {});',
     '// 改法示例：dss.tag.register(\'a\', {}); dss.tag.register(\'b\', {',
     ' * 例 dss.build.set(\'metal_smelter\', \'cost.metal\', 8); dss.build.set(',

@@ -1,6 +1,6 @@
 // @ts-check
 // [模块职责] 块 A 存档 js/90-save.js 的单测；dss.place 用替身（final/interfaces.md §17）。
-// [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/A.feature 的 Scenario 标题；另有两个不在 A.feature 里的测试：「restore 拒绝结构不对的存档树…」（interfaces.md §3 restore、§4 SaveRoot）与「core 提供者存取实例 ID 计数器…」（§3 末尾 core 提供者）。
+// [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/A.feature 的 Scenario 标题；另有三个不在 A.feature 里的测试：「restore 拒绝结构不对的存档树…」（interfaces.md §3 restore、§4 SaveRoot）、「core 提供者存取实例 ID 计数器…」（§3 末尾 core 提供者）与「dss.place 缺失时 dump、restore、reset 降级不抛」（90-save.js 文件注释 [覆盖与扩展点]；独立审查 §5 第 3 条保留判断）。
 // 每个测试里「加固」注释之后的断言是加固轮补的判据，注释写明它防的失败出自哪一条契约。
 // [覆盖与扩展点] 存档行为变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
@@ -95,6 +95,25 @@ test('存档树往返保持 global 与 world', () => {
   // 加固（§3 dump「version: dss.save.version」）：升版后 dump 带新版本号，不是写死的 1
   a.dss.save.version = 5;
   assert.equal(a.dss.save.dump().version, 5);
+});
+
+// 不在 A.feature 里：90-save.js 文件注释 [覆盖与扩展点]「dss.place 不在时世界树按 { children: {} } 处理」与独立审查 review-a.md §5 第 3 条保留判断。
+// 基线变异 S08（dump 不防 dss.place 不存在）与 S10（applyTree 不防 dss.place 不存在）存活：原先所有存档测试都先装 place 替身，降级路径没有断言。
+test('dss.place 缺失时 dump、restore、reset 降级不抛', () => {
+  const { dss, logs } = load(['00-core', '90-save']);
+  const seen = [];
+  dss.save.register('probe', { save: () => ({ n: 1 }), load: (d) => seen.push(d) });
+  assert.equal(dss.place, undefined);
+  const root = dss.save.dump();
+  assert.deepEqual(plain(root.world), { children: {} });
+  assert.deepEqual(plain(root.global.probe), { n: 1 });
+  assert.equal(dss.save.restore({ version: 1, global: { probe: { n: 2 } }, world: { children: {} } }), true);
+  assert.equal(dss.save.reset(), undefined);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(plain(seen[0]), { n: 2 });
+  assert.equal(seen[1], undefined);
+  assert.equal(dss.uid('task'), 'task_1');
+  assert.equal(logs.error.length, 0);
 });
 
 test('提供者返回 undefined 时该键不写入存档且读档时收到 undefined', () => {
