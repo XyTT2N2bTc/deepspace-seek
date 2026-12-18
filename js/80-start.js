@@ -1,9 +1,9 @@
 // @ts-check
 // [模块职责] 块 G 开局内容，加载序号 11：载入期逐行登记开局的地点、地板、区域、物品与建筑；新开局（newgame 事件）时把开局设施与开局物资放进轨道空间站。本文件只有内容，没有框架逻辑。
 // [公开接口] 本文件不挂任何 dss.* 公开函数、属性与 cfg 键。它做两件事：
-//   - 载入期调用别块的登记入口：dss.place.register、dss.floor.register、dss.area.register、dss.item.register、dss.build.extend（各登记了什么见下面各段）；
-//   - 载入期还调用 dss.tag.register 与 dss.recipe.register；
-//   - 订阅 newgame 事件（文末「新开局」一段），只调用 dss.build.place、dss.wormhole.coreOf、dss.build.container、dss.item.add、dss.avatar.teleport。
+//   - 载入期调用别块的登记入口：dss.place.register（地表区块个数取 dss.place.surfaceCount）、dss.floor.register、dss.area.register、dss.tag.register、dss.item.register、dss.recipe.register、dss.build.extend（各登记了什么见下面各段）；
+//   - 用 dss.on 订阅 newgame 事件（文末「新开局」一段），处理函数里只调用 dss.build.place、dss.wormhole.coreOf、dss.build.container、dss.item.add、dss.avatar.teleport。
+//   本文件调用的 dss 入口就是以上 14 个，由 tests/80-start.test.js 文末的邻接表逐个核对：多调一个或少调一个都会红，改了要同批改那张表。
 //   本文件登记的 ID：
 //     地点 start_sector、start_system、rock_planet、station_core、rock_planet_s1 … rock_planet_s6（个数取 dss.place.surfaceCount）
 //     地板 station_deck、station_vacuum、ore_vein、rare_ore_vein
@@ -301,11 +301,15 @@ dss.build.extend('building_template', 'refinery', {
 // 全部用 free 放置：不要材料、不占无人机、不花算力，当场建成。每座建筑一行、每种物资一行，坐标与个数都写字面量。
 // 不改时间与算力，它们在重置时已经归零。
 dss.on('newgame', function () {
-  // 放一座开局建筑；放不下只报错、不抛，后面的照放。
+  // 开局出错只报错、不抛，后面的步骤照做；三处报错都走这一个入口。
+  const fail = function (msg) {
+    console.error('[dss.start] ' + msg);
+  };
+  // 放一座开局建筑；十二座都走这一个入口。
   const put = function (type, x, y) {
     const r = dss.build.place('station_core', type, x, y, { free: true });
     if (!r.ok) {
-      console.error('[dss.start] 开局放置失败：' + type + ' 在 (' + x + ', ' + y + ')，原因 ' + r.reason);
+      fail('开局放置失败：' + type + ' 在 (' + x + ', ' + y + ')，原因 ' + r.reason);
     }
   };
   // 1. 先放虫洞核心（已开的区块必须恰有一座），放在中央。
@@ -326,7 +330,7 @@ dss.on('newgame', function () {
   // 4. 开局物资放进核心的容器（暂定值，只为测试建造）。
   const core = dss.wormhole.coreOf('station_core');
   if (core === null) {
-    console.error('[dss.start] 开局空间站没有虫洞核心，开局物资没处放');
+    fail('开局空间站没有虫洞核心，开局物资没处放');
   } else {
     const box = dss.build.container(core);
     dss.item.add(box, 'metal', 200);
@@ -337,7 +341,7 @@ dss.on('newgame', function () {
   }
   // 5. 化身瞬移进中央的一个空格。
   if (!dss.avatar.teleport('station_core', 23, 23)) {
-    console.error('[dss.start] 开局化身瞬移失败');
+    fail('开局化身瞬移失败');
   }
 });
 
