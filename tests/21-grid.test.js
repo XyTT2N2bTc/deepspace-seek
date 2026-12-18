@@ -240,6 +240,19 @@ describe('@P0', () => {
     g.put('stn', 0, 0, 1, 1, obj2);
     assert.equal(dss.place.node('stn').layers.building[0][0], obj2);
     assert.equal(g.distance(0, 0, 3, 4), 5);
+    assert.equal(g.distance(1, 1, 1, 1), 0);
+    // 加固（吞错误排查；interfaces.md §4 规则 4「矩阵形状永不改变、不修补」）：存档里的层矩阵比登记尺寸小（缺行或某行短）时 put 抛 [dss.grid] 的 Error，一格都不写
+    const w = dss.place.serialize();
+    const rows = w.children.sec.children.sys.children.planet.children.blk.layers.building;
+    rows[1] = [null];
+    dss.place.deserialize(w);
+    assert.throws(() => g.put('blk', 3, 0, 1, 3, st('relay')), { name: 'Error', message: /^\[dss\.grid\]/ });
+    assert.equal(g.get('blk', 3, 0), null);
+    assert.deepEqual(plain(dss.place.node('blk').layers.building[1]), [null]);
+    rows.length = 1;
+    dss.place.deserialize(w);
+    assert.throws(() => g.put('blk', 0, 2, 1, 1, st('relay')), { name: 'Error', message: /^\[dss\.grid\]/ });
+    assert.equal(dss.place.node('blk').layers.building.length, 1);
   });
 
   test('占地检查只管越界、没有地板与同层的层标签', () => {

@@ -40,6 +40,7 @@ function background() {
     types: {},
     /** @type {any[]} */
     maintainCalls: [],
+    maintainOk: true,
   };
   dss.build = {
     field(type, key) {
@@ -74,7 +75,7 @@ function background() {
     },
     maintain(addr) {
       build.maintainCalls.push(plain(addr));
-      return true;
+      return build.maintainOk;
     },
     charge(addr, amount) {
       const got = dss.build.get(addr);
@@ -164,6 +165,16 @@ describe('@P0', () => {
     assert.equal(dss.avatar.get().x, 2);
     provider.load(undefined);
     assert.deepEqual(plain(dss.avatar.get()), { block: null, x: 0, y: 0, carry: 0 });
+    // 加固（变异存活项；interfaces.md §7.4 存档值 { block, x, y, carry }，carry 为整数）：类型不对的键按缺省、多余的键不带进存档
+    provider.load({ block: 7, x: 1.5, y: '2', carry: NaN, extra: 1 });
+    assert.deepEqual(plain(dss.avatar.get()), { block: null, x: 0, y: 0, carry: 0 });
+    assert.deepEqual(Object.keys(provider.save()).sort(), ['block', 'carry', 'x', 'y']);
+    setAvatar({ block: 'blk', x: 2, y: 1, carry: 40 });
+    provider.load(null);
+    assert.deepEqual(plain(dss.avatar.get()), { block: null, x: 0, y: 0, carry: 0 });
+    setAvatar({ block: 'blk', x: 2, y: 1, carry: 40 });
+    provider.load('garbage');
+    assert.deepEqual(plain(dss.avatar.get()), { block: null, x: 0, y: 0, carry: 0 });
   });
 });
 
@@ -193,6 +204,14 @@ describe('@P1', () => {
     assert.equal(a.teleport('stn', 0, 4), true);
     assert.equal(a.move(0, 1), false);
     assert.deepEqual(plain(a.get()), { block: 'stn', x: 0, y: 4, carry: 0 });
+    assert.equal(events.length, 3);
+    // 加固（独立审查 F2；interfaces.md §7.4 move、§1 第 11 条）：存档里化身所在的区块已未登记（登记行被包掉）或不是区块时走不动，返回 false、不抛、不发事件
+    for (const gone of ['ghost', 'planet']) {
+      setAvatar({ block: gone, x: 0, y: 0, carry: 0 });
+      assert.equal(a.move(1, 0), false, gone);
+      assert.deepEqual(plain(a.get()), { block: gone, x: 0, y: 0, carry: 0 });
+      assert.throws(() => a.move(1, 1), { name: 'RangeError', message: /^\[dss\.avatar\]/ });
+    }
     assert.equal(events.length, 3);
   });
 
@@ -228,6 +247,12 @@ describe('@P1', () => {
     setAvatar({ block: null, x: 0, y: 0, carry: 0 });
     assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: false, reason: 'far' });
     assert.equal(build.maintainCalls.length, 1);
+    assert.equal(events.length, 1);
+    // 加固（假成功排查；followups 已裁「maintain 失败报 no_wear」）：dss.build.maintain 没修成时不得报成功、不发 avatarrepair
+    setAvatar({ block: 'blk', x: 0, y: 0, carry: 0 });
+    build.maintainOk = false;
+    assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: false, reason: 'no_wear' });
+    assert.equal(build.maintainCalls.length, 2);
     assert.equal(events.length, 1);
   });
 });
@@ -295,5 +320,13 @@ describe('@P2', () => {
     assert.deepEqual(plain(dss.avatar.get()), { block: 'stn', x: 0, y: 4, carry: 40 });
     assert.equal(events.length, 1);
     assert.equal(logs.error.length, 0);
+    // 加固（吞错误排查；followups 已裁「目标无核心时 console.error、留在原处」）：不得悄悄瞬移或悄悄吞掉
+    setAvatar({ block: 'blk', x: 2, y: 1, carry: 40 });
+    dss.emit('blockremove', { block: 'blk', to: 'hid', items: {}, freight: 0 });
+    assert.deepEqual(plain(dss.avatar.get()), { block: 'blk', x: 2, y: 1, carry: 40 });
+    assert.equal(events.length, 1);
+    assert.equal(logs.error.length, 1);
+    assert.ok(logs.error[0].map(String).join(' ').startsWith('[dss.avatar]'));
+    assert.ok(logs.error[0].map(String).join(' ').includes('hid'));
   });
 });
