@@ -214,9 +214,10 @@ describe('@P1', () => {
     assert.equal(typeof dss.drone, 'undefined');
     assert.deepEqual(plain(a.repair({ block: 'blk', x: 2, y: 1 })), { ok: true });
     assert.equal(build.maintainCalls.length, 1);
-    assert.equal(build.maintainCalls[0].block, 'blk');
-    assert.equal(dss.grid.at('blk', build.maintainCalls[0].x, build.maintainCalls[0].y).x, 1);
-    assert.equal(dss.grid.at('blk', build.maintainCalls[0].x, build.maintainCalls[0].y).y, 0);
+    const fixed = build.maintainCalls[0];
+    assert.equal(fixed.block, 'blk');
+    const owner = dss.grid.at('blk', fixed.x, fixed.y);
+    assert.deepEqual([owner.x, owner.y], [1, 0]);
     assert.deepEqual(events, [['avatarrepair', { block: 'blk', x: 1, y: 0 }]]);
     assert.deepEqual(plain(a.repair({ block: 'blk', x: 3, y: 0 })), { ok: false, reason: 'no_wear' });
     assert.deepEqual(plain(a.repair({ block: 'blk', x: 0, y: 2 })), { ok: false, reason: 'not_ready' });
@@ -264,7 +265,6 @@ describe('@P2', () => {
     assert.deepEqual(plain(a.absorb(B)), { ok: false, reason: 'no_container' });
     assert.deepEqual(events, []);
     assert.deepEqual(plain(a.absorb(A)), { ok: true });
-    assert.equal(a.get().carry, dss.cfg.unpackYield);
     assert.equal(a.get().carry, 900);
     assert.equal(dss.item.count(inv, 'energy_block'), 0);
     assert.deepEqual(events, [['avatarcharge', { action: 'absorb', block: 'blk', x: 0, y: 0, amount: 900 }]]);

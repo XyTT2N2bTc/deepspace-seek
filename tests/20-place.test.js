@@ -1,13 +1,17 @@
 // @ts-check
 // [模块职责] 块 C js/20-place.js 的单测：地点登记、标签逐级缺省、地板种类、区域、地形生成与缓存、世界树节点与状态转换、序列化。
 // [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/C.feature 的 Scenario 标题，外层 describe 名＝档位（@P0、@P1、@P2）。
+//   另有一组「单一入口门禁」：块 C 三个源文件（20-place、21-grid、25-avatar）的邻接表 EDGES（语义 → 单一入口 → 调用方），由源文本判。
 // [覆盖与扩展点] 行为改了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）；夹具 background() 即 C.feature 的 Background。
+//   后人给块 C 的入口加了新的调用方、或加了新的单一入口：在后面追加一张新表与新测试并把旧门禁包起作废（表与源码须一致，否则门禁红）。
 // [本棒未写的档] 无（P0/P1/P2 全完成）。
 'use strict';
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { load, plain } = require('./_harness.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { load, plain, ROOT } = require('./_harness.js');
 
 /**
  * 日志条目是否含某段文本。
@@ -129,7 +133,6 @@ describe('@P0', () => {
   test('天体地表区块数按尺寸推出', () => {
     const { dss } = background();
     assert.equal(dss.cfg.blocksPerSize, 2);
-    dss.cfg.blocksPerSize = 2;
     assert.equal(dss.place.surfaceCount('planet'), 6);
     assert.equal(dss.place.surfaceCount('moon'), 2);
     assert.throws(() => dss.place.surfaceCount('blk'), { name: 'TypeError' });
@@ -340,5 +343,245 @@ describe('@P2', () => {
     assert.equal(events.length, 1);
     assert.throws(() => p.close('planet'), { name: 'TypeError' });
     assert.equal(p.state('planet'), 'open');
+  });
+});
+
+// —— 单一入口门禁（块 C 三个源文件；由源文本判）——
+
+/** 函数外的载入期代码在邻接表里的名字。 */
+const TOP = '<顶层>';
+
+/**
+ * 块 C 的邻接表：语义 what → 单一入口 entry → 调用方 callers（边＝函数全名）。
+ * raw：这个语义的裸写法，只准出现在入口函数体内（files 限定查哪些源文件，不写＝三个都查）；probe：一行裸写法样本，供门禁自测敏感性。
+ */
+const EDGES = [
+  {
+    what: '地点须已登记、须为某 kind',
+    entry: 'dss.place.need',
+    callers: ['dss.place.surfaceCount', 'dss.place.tags', 'dss.place.state', 'dss.place.reveal', 'dss.place.close', 'dss.grid.size'],
+    raw: /须为已登记的|的地点未登记：/,
+    probe: "throw new TypeError('x 须为已登记的 block：' + id);",
+  },
+  {
+    what: '登记链（自星区到该地点）',
+    entry: 'dss.place.path',
+    callers: ['dss.place.node', 'dss.place.touch'],
+    raw: /kinds\.indexOf/,
+    probe: 'const rank = dss.place.kinds.indexOf(def.kind);',
+  },
+  {
+    what: '普通对象判定',
+    entry: 'dss.place.isRecord',
+    callers: ['dss.place.register', 'dss.area.register', 'dss.place.deserialize', 'dss.grid.put', 'dss.grid.each'],
+    raw: /typeof \w+ [!=]== 'object' (?:&&|\|\|) !?Array\.isArray/,
+    probe: "if (v === null || typeof v !== 'object' || Array.isArray(v)) {",
+  },
+  {
+    what: '字符串数组判定',
+    entry: 'dss.place.isTagList',
+    callers: ['dss.place.register', 'dss.floor.register', 'dss.layer.match'],
+    raw: /\.(?:every|some)\(\(\w+\) => typeof \w+ [!=]== 'string'\)/,
+    probe: "if (!Array.isArray(l) || l.some((s) => typeof s !== 'string')) {",
+  },
+  {
+    what: 'floor 写法校验（地板种类 id 或 null）',
+    entry: 'dss.floor.checkRef',
+    callers: ['dss.place.register', 'dss.area.register', 'dss.place.generate'],
+    raw: /!== null && typeof [\w.]+ !== 'string'/,
+    probe: "if (a.floor !== null && typeof a.floor !== 'string') {",
+  },
+  {
+    what: '清空地形缓存',
+    entry: 'dss.place.clearGround',
+    callers: ['dss.place.register', 'dss.floor.register', 'dss.area.register', TOP],
+    raw: /^\s+dss\.place\.groundCache = /,
+    probe: 'dss.place.groundCache = new Map();',
+  },
+  {
+    what: '写地点状态并发 placestate',
+    entry: 'dss.place.setState',
+    callers: ['dss.place.reveal', 'dss.place.open', 'dss.place.close'],
+    raw: /emit\('placestate'|\.state = (?!function)/,
+    files: ['20-place'],
+    probe: "dss.emit('placestate', { id, from, to });",
+  },
+  {
+    what: '矩形参数校验',
+    entry: 'dss.grid.checkRect',
+    callers: ['dss.grid.canPlace', 'dss.layer.match', 'dss.place.generate'],
+    raw: /\b[wh] < 1\b/,
+    probe: 'if (w < 1 || h < 1) {',
+  },
+  {
+    what: '层须已登记',
+    entry: 'dss.layer.need',
+    callers: ['dss.grid.layerOf', 'dss.layer.tagsAt'],
+    raw: /\] 层未登记：'/,
+    probe: "throw new Error('[dss.grid] 层未登记：' + id);",
+  },
+  {
+    what: 'layer 参数解析（缺省 building、可要求存档层）',
+    entry: 'dss.grid.layerOf',
+    callers: ['dss.grid.get', 'dss.grid.at', 'dss.grid.canPlace', 'dss.grid.put', 'dss.grid.clear', 'dss.grid.each'],
+    raw: /=== undefined \? 'building'/,
+    probe: "const id = layer === undefined ? 'building' : layer;",
+  },
+  {
+    what: '读存档层矩阵',
+    entry: 'dss.grid.matrix',
+    callers: ['dss.grid.get', 'dss.grid.put', 'dss.grid.clear', 'dss.grid.each'],
+    raw: /layers\[[^\]]+\](?! = )/,
+    files: ['21-grid'],
+    probe: 'const m = node.layers[def.id];',
+  },
+  {
+    what: '按区块尺寸新建矩阵',
+    entry: 'dss.grid.sheet',
+    callers: ['dss.place.generate', 'dss.grid.put'],
+    raw: /new Array\(/,
+    probe: 'rows.push(new Array(size.w).fill(null));',
+  },
+  {
+    what: '这一格有没有地板',
+    entry: 'dss.grid.hasFloor',
+    callers: ['dss.grid.canPlace', 'dss.grid.passable', 'dss.layer.tagsAt', 'dss.avatar.teleport', 'dss.avatar.move'],
+    raw: /'floor'\) === 'string'/,
+    probe: "return typeof dss.grid.get(block, x, y, 'floor') === 'string';",
+  },
+  {
+    what: '标签去重并入',
+    entry: 'dss.layer.union',
+    callers: ['dss.layer.tagsAt', 'dss.layer.match'],
+    raw: /if \(!\w+\.includes\(/,
+    files: ['21-grid'],
+    probe: 'if (!out.includes(t)) {',
+  },
+  {
+    what: '化身的缺省状态',
+    entry: 'dss.avatar.blank',
+    callers: ['dss.avatar.load', TOP],
+    raw: /block: null/,
+    probe: 'dss.avatar.state = { block: null, x: 0, y: 0, carry: 0 };',
+  },
+  {
+    what: '化身是否在某区块',
+    entry: 'dss.avatar.isIn',
+    callers: ['dss.avatar.repair', 'dss.avatar.absorb', 'dss.avatar.discharge', 'dss.avatar.onBlockRemove'],
+    raw: /\.block [!=]== (?!null|')/,
+    files: ['25-avatar'],
+    probe: 'if (s.block !== addr.block) {',
+  },
+  {
+    what: '化身落位并发 avatarmove',
+    entry: 'dss.avatar.arrive',
+    callers: ['dss.avatar.teleport', 'dss.avatar.move', 'dss.avatar.onBlockRemove'],
+    raw: /emit\('avatarmove'/,
+    probe: "dss.emit('avatarmove', { block, x, y, teleport: true });",
+  },
+];
+
+/**
+ * 读块 C 的三个源文件。
+ * @returns {Record<string, string>} 文件名（去 .js）→ 源文本
+ */
+function readSources() {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const name of ['20-place', '21-grid', '25-avatar']) {
+    out[name] = fs.readFileSync(path.join(ROOT, 'js', name + '.js'), 'utf8');
+  }
+  return out;
+}
+
+/**
+ * 把源文本拆成代码行（跳过空行、// 注释与 JSDoc），每行带所在的公开函数全名（函数外为 TOP）。
+ * @param {Record<string, string>} sources
+ * @returns {Array<{ file: string, fn: string, text: string }>}
+ */
+function codeLines(sources) {
+  const out = [];
+  for (const file of Object.keys(sources)) {
+    let fn = TOP;
+    for (const text of sources[file].split('\n')) {
+      const head = text.match(/^(dss\.\w+\.\w+) = function/);
+      if (head) {
+        fn = head[1];
+      }
+      const t = text.trim();
+      if (t !== '' && !t.startsWith('//') && !t.startsWith('/**') && !t.startsWith('*')) {
+        out.push({ file, fn, text });
+      }
+      if (text === '};') {
+        fn = TOP;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * 按邻接表核对源码，返回违规清单（空＝表与源码一致）：
+ *  - 调用方：源码里调用入口的函数集合须与表里的 callers 完全相同（表有源无、源有表无都算）；
+ *  - 裸写法：raw 须在入口函数体内出现（入口没被掏空），且不得出现在入口之外（没有绕过入口的第二条路径）。
+ * @param {Record<string, string>} sources
+ * @param {typeof EDGES} edges
+ * @returns {string[]}
+ */
+function audit(sources, edges) {
+  const lines = codeLines(sources);
+  const bad = [];
+  for (const e of edges) {
+    const real = Array.from(new Set(lines.filter((l) => l.fn !== e.entry && l.text.includes(e.entry + '(')).map((l) => l.fn))).sort();
+    const want = e.callers.slice().sort();
+    if (real.join() !== want.join()) {
+      bad.push(e.entry + ' 的调用方与表不符：表 [' + want.join() + ']，源 [' + real.join() + ']');
+    }
+    const hits = lines.filter((l) => (!e.files || e.files.includes(l.file)) && e.raw.test(l.text));
+    if (!hits.some((l) => l.fn === e.entry)) {
+      bad.push(e.entry + ' 体内没有裸写法：' + e.what);
+    }
+    for (const l of hits.filter((h) => h.fn !== e.entry)) {
+      bad.push(e.entry + ' 的裸写法出现在入口之外：' + l.fn + '｜' + l.text.trim());
+    }
+  }
+  return bad;
+}
+
+/**
+ * 违规清单里含某段文本的条数。
+ * @param {string[]} list
+ * @param {string} s
+ */
+function hits(list, s) {
+  return list.filter((m) => m.includes(s)).length;
+}
+
+describe('单一入口门禁', () => {
+  test('块 C 同一语义只走单一入口（邻接表与源码一致）', () => {
+    const sources = readSources();
+    assert.deepEqual(audit(sources, EDGES), []);
+    const known = new Set(codeLines(sources).map((l) => l.fn));
+    for (const e of EDGES) {
+      for (const fn of [e.entry, ...e.callers]) {
+        assert.ok(known.has(fn), e.entry + '：表里的函数在源码里没有：' + fn);
+      }
+      const file = e.files ? e.files[0] : '20-place';
+      // 敏感性 1：源码多出一个调用方（源有表无）即红
+      const called = { ...sources, [file]: sources[file] + 'dss.zz.probe = function () {\n  ' + e.entry + '();\n};\n' };
+      assert.equal(hits(audit(called, [e]), '调用方与表不符'), 1, e.entry + ' 多一个调用方');
+      // 敏感性 2：表里多写一个调用方（表有源无）即红
+      assert.equal(hits(audit(sources, [{ ...e, callers: [...e.callers, 'dss.zz.ghost'] }]), '调用方与表不符'), 1, e.entry + ' 表多一条边');
+      // 敏感性 3：入口之外再写一遍裸写法（第二条路径）即红
+      const bypass = { ...sources, [file]: sources[file] + 'dss.zz.probe = function () {\n  ' + e.probe + '\n};\n' };
+      assert.equal(hits(audit(bypass, [e]), '裸写法出现在入口之外'), 1, e.entry + ' 绕过入口');
+      // 敏感性 4：入口函数体被掏空即红
+      const home = Object.keys(sources).find((f) => sources[f].includes('\n' + e.entry + ' = function'));
+      const from = sources[home].indexOf('\n' + e.entry + ' = function');
+      const bodyStart = sources[home].indexOf('\n', from + 1);
+      const bodyEnd = sources[home].indexOf('\n};\n', from);
+      const gutted = { ...sources, [home]: sources[home].slice(0, bodyStart) + sources[home].slice(bodyEnd) };
+      assert.equal(hits(audit(gutted, [e]), '体内没有裸写法'), 1, e.entry + ' 被掏空');
+    }
   });
 });
