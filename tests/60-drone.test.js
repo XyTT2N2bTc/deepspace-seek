@@ -1303,6 +1303,18 @@ describe('@P1', () => {
     assert.deepEqual(w.calls.spend, []);
     assert.deepEqual(w.of('jobcollect'), []);
     assert.deepEqual(w.of('jobstart'), []);
+
+    // 区块没有核心：没地方放，同样整单不取
+    w.drop('b', 9, 9);
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
+      ok: false,
+      reason: 'no_room',
+      overflow: {
+        metal: 2,
+      },
+      collected: {},
+    });
+    assert.deepEqual(plain(w.M.job), endedJob());
   });
 
   test('开工的拒绝原因依序且已取的货照样进核心', () => {
@@ -1692,6 +1704,29 @@ describe('@P1', () => {
     assert.deepEqual(few.calls.spend, []);
     const broke = refuse((w) => { w.spendOk = false; }, 'compute');
     assert.deepEqual(broke.calls.spend, [[500000, 'drone']]);
+
+    // 定义写错（读条天数不是正整数）：在动任何东西之前就抛
+    const zeroDays = world();
+    zeroDays.types.seg_t.upgrade.days = 0;
+    throwsName(() => zeroDays.dss.drone.upgrade(S_ADDR, K_ADDR), 'RangeError');
+    untouched(zeroDays, 0);
+    assert.deepEqual(zeroDays.calls.send, []);
+    assert.deepEqual(zeroDays.calls.spend, []);
+
+    // 试算通过、正式付材料却被拒：不排任务，原因交回
+    const lost = world();
+    lost.sendResult = (opts) => (opts.dryRun ? {
+      ok: true,
+      freight: 0,
+    } : {
+      ok: false,
+      reason: 'missing_items',
+    });
+    assert.deepEqual(plain(lost.dss.drone.upgrade(S_ADDR, K_ADDR)), {
+      ok: false,
+      reason: 'missing_items',
+    });
+    assert.deepEqual(plain(lost.dss.task.list('b')), []);
 
     // 不要材料也不要算力的升级：不给 from 也行，不调 send 与 spend
     const free = world();
