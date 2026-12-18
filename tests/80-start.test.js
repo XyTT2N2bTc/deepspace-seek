@@ -956,7 +956,8 @@ test('新开局预置开局设施', (t) => {
     assert.equal(dss.build.isBuilt({ block: 'station_core', x: b.x, y: b.y }), true, b.type);
   }
 
-  const corners = (type) => all.filter((b) => b.type === type).map((b) => [b.x, b.y]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  // all 是 vm 上下文里的数组，filter、map 出来的数组原型也在那边，先用 plain 转回本上下文再比。
+  const corners = (type) => plain(all.filter((b) => b.type === type).map((b) => [b.x, b.y])).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   assert.deepEqual(corners('damaged_segment_h'), [[14, 4], [14, 34]]);
   assert.deepEqual(corners('damaged_segment_v'), [[4, 14], [44, 14]]);
   let segCells = 0;
