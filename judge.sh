@@ -9,51 +9,41 @@
 #   3. git diff --numstat --diff-filter=M <基准>...HEAD 有以 - 开头的行 → 不通过
 # 退出码：三条全通过为 0，否则为 1（git diff 本身出错，如基准不存在，也按不通过计）。
 # 档位：P0 已完成；本块无 P1、P2。
+# 结构：三条命令都走 check 这一个入口；要加第四条就在文末再加一行 check 调用（标题里的 /3 同步改）。
 
 base="${1:-origin/master}"
+range="$base...HEAD"
 fail=0
 
 if ! git fetch; then
   echo "警告：git fetch 失败，继续用本地已有的 $base 判定"
 fi
 
-# 第 1 条：不得有删除行
-echo "== [1/3] git diff --shortstat $base...HEAD"
-if out=$(git diff --shortstat "$base...HEAD"); then
-  [ -n "$out" ] && printf '%s\n' "$out"
-  case "$out" in
-    *deletion*) echo "不通过：出现删除行"; fail=1 ;;
-    *) echo "通过" ;;
-  esac
-else
-  echo "不通过：git diff 执行出错（如基准引用不存在）"; fail=1
-fi
-
-# 第 2 条：不得删除或重命名文件
-echo "== [2/3] git diff --no-renames --diff-filter=D --name-only $base...HEAD"
-if out=$(git diff --no-renames --diff-filter=D --name-only "$base...HEAD"); then
-  if [ -n "$out" ]; then
-    printf '%s\n' "$out"
-    echo "不通过：删除或重命名了文件"; fail=1
+# check <序号> <犯规正则> <犯规原因> <git diff 选项…>
+# 跑 git diff <选项…> <基准>...HEAD，打印标题与原始输出；原始输出里有一行匹配犯规正则（grep 基本正则）
+# 或 git diff 本身出错，就打印「不通过：原因」并把 fail 置 1，否则打印「通过」。
+check() {
+  number=$1
+  foul_pattern=$2
+  reason=$3
+  shift 3
+  echo "== [$number/3] git diff $* $range"
+  if out=$(git diff "$@" "$range"); then
+    [ -n "$out" ] && printf '%s\n' "$out"
+    if ! printf '%s\n' "$out" | LC_ALL=C grep -q -- "$foul_pattern"; then
+      echo "通过"
+      return
+    fi
   else
-    echo "通过"
+    reason="git diff 执行出错（如基准引用不存在）"
   fi
-else
-  echo "不通过：git diff 执行出错（如基准引用不存在）"; fail=1
-fi
+  echo "不通过：$reason"
+  fail=1
+}
 
-# 第 3 条：不得改动已有二进制文件（numstat 以 - 开头）
-echo "== [3/3] git diff --numstat --diff-filter=M $base...HEAD"
-if out=$(git diff --numstat --diff-filter=M "$base...HEAD"); then
-  [ -n "$out" ] && printf '%s\n' "$out"
-  if printf '%s\n' "$out" | grep -q '^-'; then
-    echo "不通过：改动了已有的二进制文件"; fail=1
-  else
-    echo "通过"
-  fi
-else
-  echo "不通过：git diff 执行出错（如基准引用不存在）"; fail=1
-fi
+check 1 'deletion' '出现删除行' --shortstat
+check 2 '.' '删除或重命名了文件' --no-renames --diff-filter=D --name-only
+check 3 '^-' '改动了已有的二进制文件' --numstat --diff-filter=M
 
 if [ "$fail" -eq 0 ]; then
   echo "判罚自检：全部通过"
