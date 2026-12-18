@@ -5,16 +5,16 @@
 //   生产全靠点：点一下机器＝取货＋补货＋开工，没有自动续、没有每月生产、没有补货或退货任务。
 // [公开接口]
 //   dss.task.register/def/known/ids（任务种类登记）、dss.task.add/get/list/all/progress/cancel（任务表）
-//   dss.task.settle(mode)（结算到期任务）、dss.task.checkKinds()（对未登记种类告警）、dss.task.cancelAnchored(block, x, y)（取消锚任务）
+//   dss.task.settle(mode)（结算到期任务）、dss.task.checkKinds()（对未登记种类告警）、dss.task.cancelAnchored(block, x, y)（取消锚任务）、dss.task.moveAnchor(block, from, to)（改写锚格）
 //   dss.job.operate(addr)（点一下机器）、dss.job.progress(addr)（作业读条）、dss.job.monthEnd(day)（月作业结束日）、dss.job.announce()（发本日结束作业的 jobdone）
 //   dss.drone.workNeed/cargoNeed（一单要几架）、dss.drone.work/cargo（本区块 { total, used, free }）
 //   dss.drone.maintain(addr)（派维护）、dss.drone.maintainDays(addr)（维护天数）、dss.drone.upgrade(addr, from)（升级、修舱段）
 //   dss.drone.coreBox(block)（本区块核心容器）、dss.drone.anchorType(block, at)（任务锚建筑的类型）、dss.drone.demand(items)（抄清单去 undefined）
 //   dss.drone.doneBuild/doneScan/doneMaintain/doneUpgrade（四种任务的到期处理）
 //   dss.recipe.register/get/has/ids/set、dss.recipe.of(type)（按机器取配方；配方 ID 就是机器类型 ID）
-//   任务种类：build、scan、maintain、upgrade
+//   任务种类：build、scan、maintain、upgrade；标签：off_grid
 //   cfg 键：maintainTokensPerDay（维护每建造天花的算力）、maintainDaysPercent（维护天数占建造工期的百分比）
-//   事件：发 taskstart、taskdone、taskblocked、taskcancel、jobcollect、jobstart、jobdone；处理 day、month、load、unbuild
+//   事件：发 taskstart、taskdone、taskblocked、taskcancel、jobcollect、jobstart、jobdone；处理 day、month、load、unbuild、buildmove
 // [覆盖与扩展点] 后人怎么扩展本文件：
 //   - 改数值/定义：在后加载的新文件里写 dss.recipe.set('机器 ID', 'tokens', 8000); 这样一行改一个键，或同 ID 再 register 覆盖；调全局规则直接重新赋值 dss.cfg.<键> = 值;
 //   - 加配方：新文件里一行 dss.recipe.register('机器类型 ID', { in: { ore: 4 }, out: { metal: 2 } }); 一台机器只认与它同 ID 的那一条；
@@ -24,7 +24,8 @@
 //     想做多配方：重赋值 dss.recipe.of；想做自动续：在新文件里挂 dss.on('jobdone', ...) 再调 dss.job.operate；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）；
 //     配方或任务种类的登记行被注释掉后不会报错：机器只取货不开工、任务留着不结算，各告警一次。
-// [本棒未写的档] 写到本行时未写 P2（buildmove 钩子、off_grid 标签）。
+// [本棒未写的档] 无（P0/P1/P2 全完成）。
+//   R1 有意不做、也没有留占位的：电网约束结算（只登记了 off_grid 标签）、自动续与每月生产、补货与退货任务、逐架无人机状态。
 // 载入期只做定义、登记与 dss.on 挂钩子；别块（place、build、item、wormhole、compute、time）一律在运行期才调用。
 
 globalThis.dss = globalThis.dss || {};
@@ -330,6 +331,29 @@ dss.task.cancelAnchored = function (block, x, y) {
   for (const t of dss.task.list(block, { at: [x, y] })) {
     const kindDef = dss.task.def(t.kind);
     if (kindDef && kindDef.anchored && dss.task.cancel(block, t.id, 'anchor')) {
+      n += 1;
+    }
+  }
+  return n;
+};
+
+/**
+ * 建筑搬家后改写任务锚格：本区块里 at 等于 from 的任务改成 to（核心转移用）。到期日不重算，作业不动。
+ * @param {string} block
+ * @param {[number, number]} from 搬家前的左上角
+ * @param {[number, number]} to 搬家后的左上角
+ * @returns {number} 改写的条数
+ */
+dss.task.moveAnchor = function (block, from, to) {
+  const node = dss.place.node(block);
+  if (!node || !node.tasks) {
+    return 0;
+  }
+  let n = 0;
+  for (const id of Object.keys(node.tasks)) {
+    const t = node.tasks[id];
+    if (t.at[0] === from[0] && t.at[1] === from[1]) {
+      t.at = [to[0], to[1]];
       n += 1;
     }
   }
@@ -983,6 +1007,9 @@ dss.task.register('scan', { anchored: true, done: (...a) => dss.drone.doneScan(.
 dss.task.register('maintain', { anchored: true, work: true, done: (...a) => dss.drone.doneMaintain(...a) });
 dss.task.register('upgrade', { anchored: true, work: true, done: (...a) => dss.drone.doneUpgrade(...a) });
 
+// —— 载入期登记：标签。电网约束 R1 不结算，这里只登记这一个标签，留给后人接电网时用（带它的建筑不受电网约束）——
+dss.tag.register('off_grid', { name: '不受电网约束' });
+
 // —— 载入期挂钩子（钩子里只转调 dss 上的函数）——
 dss.on('day', function () {
   // 先结算按日任务，再报本日结束的作业
@@ -1000,4 +1027,7 @@ dss.on('unbuild', function (p) {
   if (p.via === 'single') {
     dss.task.cancelAnchored(p.block, p.x, p.y);
   }
+});
+dss.on('buildmove', function (p) {
+  dss.task.moveAnchor(p.block, p.from, p.to);
 });
