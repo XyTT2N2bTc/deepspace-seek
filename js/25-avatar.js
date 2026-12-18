@@ -15,7 +15,7 @@
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 // [本棒未写的档] 无（P0/P1/P2 全完成）。
 // 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame（final/interfaces.md §1 第 5 条）。
-// 运行期依赖：dss.place.state、dss.grid.hasFloor/passable（块 C）；dss.build.get/isBuilt/field/maintain/container/charge、dss.item.remove、dss.wormhole.coreOf（块 D）；cfg 键 energyItem、unpackYield 的缺省由 js/30-item.js 给。
+// 运行期依赖：dss.place.state/get、dss.grid.hasFloor/passable（块 C）；dss.build.get/isBuilt/field/maintain/container/charge、dss.item.remove、dss.wormhole.coreOf（块 D）；cfg 键 energyItem、unpackYield 的缺省由 js/30-item.js 给。
 
 globalThis.dss = globalThis.dss || {};
 dss.avatar = dss.avatar || {};
@@ -90,7 +90,7 @@ dss.avatar.teleport = function (block, x, y) {
  * [P1] 走一格（上下左右）。成功发 avatarmove { block, x, y, teleport: false }。
  * @param {number} dx -1、0 或 1
  * @param {number} dy -1、0 或 1；dx、dy 须恰有一个非 0，否则 throw RangeError（不能斜走、不能原地）
- * @returns {boolean} 化身还没放进世界（block 为 null）、目标出界或没有地板返回 false；dss.cfg.avatarCollide 为真且目标格有建筑也返回 false
+ * @returns {boolean} 化身还没放进世界（block 为 null）、所在区块未登记或不是区块（旧存档）、目标出界或没有地板返回 false；dss.cfg.avatarCollide 为真且目标格有建筑也返回 false
  */
 dss.avatar.move = function (dx, dy) {
   const steps = [-1, 0, 1];
@@ -98,7 +98,9 @@ dss.avatar.move = function (dx, dy) {
     throw new RangeError('[dss.avatar] move 的 dx、dy 须取 -1/0/1 且恰有一个非 0');
   }
   const s = dss.avatar.state;
-  if (s.block === null) {
+  // 所在区块取自存档：它的登记行被包掉（未登记）或不再是区块时，和没放进世界一样走不动，不抛（final/interfaces.md §1 第 11 条）
+  const here = s.block === null ? undefined : dss.place.get(s.block);
+  if (!here || here.kind !== 'block') {
     return false;
   }
   const x = s.x + dx;

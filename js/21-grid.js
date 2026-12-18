@@ -1,12 +1,13 @@
 // @ts-check
 // [模块职责] 块 C 网格与层，加载序号 4：层登记（地板层是生成层，建筑层是存档层）、按层读写区块里的格子（左上角存状态、其余占格存坐标指针）、同层互斥、格子标签与矩形标签谓词。
 // [公开接口]
-//   dss.layer.register/get/has/ids/set、dss.layer.tagsAt(block, layer, x, y)、dss.layer.match(block, layers, x, y, w, h, rule)
+//   dss.layer.register/get/has/ids/set、dss.layer.table（层登记表本体）、dss.layer.tagsAt(block, layer, x, y)、dss.layer.match(block, layers, x, y, w, h, rule)
 //   dss.grid.size(block)、dss.grid.layerOf(layer, saved)、dss.grid.inside(block, x, y)、dss.grid.hasFloor(block, x, y)
 //   dss.grid.get(block, x, y, layer)（唯一按格读层入口）、dss.grid.at(block, x, y, layer)
 //   dss.grid.canPlace(block, x, y, w, h, opts)、dss.grid.put(block, x, y, w, h, obj, layer)、dss.grid.clear(block, x, y, layer)
 //   dss.grid.each(block, fn, layer)、dss.grid.passable(block, x, y)、dss.grid.distance(x1, y1, x2, y2)
 //   单一入口（同一语义只走这里，tests/20-place.test.js 的邻接表门禁逐条核对）：
+//     dss.layer.known(id)（未登记的层当作不存在并告警一次）、
 //     dss.layer.need(id)（层须已登记）、dss.grid.layerOf(layer, saved)（layer 参数解析）、dss.layer.union(into, tags)（标签去重并入）、
 //     dss.grid.checkRect(x, y, w, h, where)（矩形参数校验）、dss.grid.sheet(block, fill)（h 行 w 列的新矩阵）、
 //     dss.grid.matrix(block, layer)（读存档层矩阵）、dss.grid.hasFloor(block, x, y)（有没有地板）
@@ -82,6 +83,20 @@ dss.layer.ids = function () {
  */
 dss.layer.set = function (id, path, value) {
   dss.layer.table.set(id, path, value);
+};
+
+/**
+ * 层是否已登记（「未登记的层当作不存在」的唯一入口）：未登记时 dss.warnOnce('layer:' + id, …) 告警一次并返回 false（final/interfaces.md §1 第 11 条）。
+ * dss.layer.match（未登记的层不提供标签）与读档检查 dss.place.checkLayers（存档里该层的矩阵原样保留不读）共用。
+ * @param {string} id 层 id
+ * @returns {boolean}
+ */
+dss.layer.known = function (id) {
+  if (dss.layer.has(id)) {
+    return true;
+  }
+  dss.warnOnce('layer:' + id, '[dss.layer] 层未登记，当作不存在（不提供标签；存档里该层的矩阵原样保留不读）：' + id);
+  return false;
 };
 
 /**
@@ -331,8 +346,11 @@ dss.grid.put = function (block, x, y, w, h, obj, layer) {
   }
   const m = dss.grid.matrix(block, def.id) || dss.grid.sheet(block, null);
   node.layers[def.id] = m;
-  if (!m[y + h - 1] || m[y + h - 1].length < x + w) {
-    throw new Error('[dss.grid] 存档里的层矩阵与登记尺寸不符，写不进：' + block + ' ' + def.id);
+  // 先逐行查完再写：缺行或某行短都不写（不能写一半，也不能把短行悄悄撑长）
+  for (let cy = y; cy < y + h; cy += 1) {
+    if (!Array.isArray(m[cy]) || m[cy].length < x + w) {
+      throw new Error('[dss.grid] 存档里的层矩阵与登记尺寸不符，写不进：' + block + ' ' + def.id);
+    }
   }
   for (let cy = y; cy < y + h; cy += 1) {
     for (let cx = x; cx < x + w; cx += 1) {
@@ -484,13 +502,7 @@ dss.layer.match = function (block, layers, x, y, w, h, rule) {
   }
   dss.grid.checkRect(x, y, w, h, '[dss.layer] match');
   dss.grid.size(block);
-  const known = layers.filter((id) => {
-    if (dss.layer.has(id)) {
-      return true;
-    }
-    dss.warnOnce('layer:' + id, '[dss.layer] 层未登记，不提供标签：' + id);
-    return false;
-  });
+  const known = layers.filter((id) => dss.layer.known(id));
   /** @type {string[]} */
   const missing = [];
   /** @type {string[]} */
