@@ -5,7 +5,11 @@
 //   dss.place.generate(block)、dss.place.ground(block)、dss.place.clearGround()、dss.place.groundCache（Map：区块 id → 生成结果）
 //   dss.place.world（运行期世界树，即存档树的 world）、dss.place.path(id)、dss.place.node(id)、dss.place.touch(id)、dss.place.state(id)
 //   dss.place.reveal(id)、dss.place.open(id)、dss.place.close(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
-//   dss.place.kinds、dss.place.states、dss.place.zones（合法枚举值）、dss.place.isTagList(v)
+//   dss.place.kinds、dss.place.states、dss.place.zones（合法枚举值）
+//   单一入口（同一语义只走这里，tests/20-place.test.js 的邻接表门禁逐条核对）：
+//     dss.place.need(id, caller, kind)（地点须已登记、须为某 kind）、dss.place.setState(id, to)（写状态并发 placestate）、
+//     dss.place.isRecord(v)（普通对象判定）、dss.place.isTagList(v)（字符串数组判定）、dss.floor.checkRef(floor, where)（floor 写法校验）、
+//     dss.place.clearGround()（清地形缓存）、dss.place.path(id)（登记链）
 //   dss.floor.register/get/has/ids/set（地板种类；框架地板 plain）
 //   dss.area.register/get/has/ids/set、dss.area.list(block)
 //   cfg 键：stationBlockW、stationBlockH、planetBlockW、planetBlockH、blocksPerSize
@@ -66,12 +70,42 @@ dss.place.clearGround = function () {
 };
 
 /**
- * 是否是标签列表（字符串数组）。地点与地板种类的 tags 共用。
+ * 是否是字符串数组（唯一入口）。地点与地板种类的 tags、dss.layer.match 的 layers 与规则各键共用。
  * @param {any} v
  * @returns {boolean}
  */
 dss.place.isTagList = function (v) {
   return Array.isArray(v) && v.every((t) => typeof t === 'string');
+};
+
+/**
+ * 是否是普通对象（唯一入口）：非 null、非数组的对象。定义、建筑状态、世界树的判定共用。
+ * @param {any} v
+ * @returns {boolean}
+ */
+dss.place.isRecord = function (v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v);
+};
+
+/**
+ * 取已登记地点的定义（「地点须已登记」「须为某 kind」的唯一校验入口）。
+ * @param {string} id 地点 id
+ * @param {string} caller 调用方全名，如 'dss.place.reveal'；报错消息以其模块为前缀（[dss.place] reveal …）
+ * @param {string} [kind] 给了就还要求是这种 kind（sector/system/body/block）
+ * @returns {any} 地点定义
+ * 给了 kind 而 id 未登记或不是该 kind：throw TypeError；没给 kind 而 id 未登记：throw Error。
+ */
+dss.place.need = function (id, caller, kind) {
+  const def = dss.place.get(id);
+  if (def && (kind === undefined || def.kind === kind)) {
+    return def;
+  }
+  const cut = caller.lastIndexOf('.');
+  const who = '[' + caller.slice(0, cut) + '] ' + caller.slice(cut + 1);
+  if (kind === undefined) {
+    throw new Error(who + ' 的地点未登记：' + String(id));
+  }
+  throw new TypeError(who + ' 须为已登记的 ' + kind + '：' + String(id));
 };
 
 /** 地点登记表本体；dss.place.register 等经它读写。 */
@@ -98,7 +132,7 @@ dss.area.table = dss.area.table || dss.registry('area', {}, { onSet: function ()
  * kind、state、zone 不是合法值，tags 不是字符串数组，floor 既不是字符串也不是 null：throw TypeError。
  */
 dss.place.register = function (id, def) {
-  if (def === null || typeof def !== 'object' || Array.isArray(def)) {
+  if (!dss.place.isRecord(def)) {
     throw new TypeError('[dss.place] 定义须为对象：' + String(id));
   }
   if (!dss.place.kinds.includes(def.kind)) {
@@ -122,8 +156,8 @@ dss.place.register = function (id, def) {
     }
     if (def.floor === undefined) {
       d.floor = 'plain';
-    } else if (def.floor !== null && typeof def.floor !== 'string') {
-      throw new TypeError('[dss.place] floor 须为地板种类 id 或 null：' + String(id));
+    } else {
+      dss.floor.checkRef(def.floor, '[dss.place] 地点 ' + String(id));
     }
   }
   const out = dss.place.table.register(id, d);
@@ -185,10 +219,7 @@ dss.place.list = function (filter) {
  * @returns {number} 非负整数
  */
 dss.place.surfaceCount = function (body) {
-  const def = dss.place.get(body);
-  if (!def || def.kind !== 'body') {
-    throw new TypeError('[dss.place] surfaceCount 只收天体：' + String(body));
-  }
+  const def = dss.place.need(body, 'dss.place.surfaceCount', 'body');
   return def.size * dss.cfg.blocksPerSize;
 };
 
@@ -199,10 +230,7 @@ dss.place.surfaceCount = function (body) {
  * @returns {string[]}
  */
 dss.place.tags = function (id) {
-  const def = dss.place.get(id);
-  if (!def) {
-    throw new Error('[dss.place] 地点未登记：' + String(id));
-  }
+  const def = dss.place.need(id, 'dss.place.tags');
   if (Array.isArray(def.tags)) {
     return def.tags.slice();
   }
@@ -213,6 +241,20 @@ dss.place.tags = function (id) {
 };
 
 // —— 地板种类（final/interfaces.md §7.1）——
+
+/**
+ * 校验「铺哪种地板」的写法（唯一入口）：须为地板种类 id（字符串）或 null（没有地板）。不检查该地板种类是否已登记。
+ * 区块定义的 floor、区域定义的 floor 与生成地形时的复查共用。
+ * @param {any} floor
+ * @param {string} where 报错消息的开头，如 '[dss.area] 区域 sp'
+ * @returns {void}
+ * 既不是字符串也不是 null：throw TypeError。
+ */
+dss.floor.checkRef = function (floor, where) {
+  if (floor !== null && typeof floor !== 'string') {
+    throw new TypeError(where + ' 的 floor 须为地板种类 id 或 null');
+  }
+};
 
 /**
  * 登记一种地板（一行一条）。地板不可拆毁，没有放地板、拆地板的入口：格子上是哪种地板只由 dss.place.generate 决定。
@@ -278,12 +320,10 @@ dss.floor.set = function (id, path, value) {
  * floor 既不是字符串也不是 null：throw TypeError。
  */
 dss.area.register = function (id, def) {
-  if (def === null || typeof def !== 'object' || Array.isArray(def)) {
+  if (!dss.place.isRecord(def)) {
     throw new TypeError('[dss.area] 定义须为对象：' + String(id));
   }
-  if (def.floor !== null && typeof def.floor !== 'string') {
-    throw new TypeError('[dss.area] floor 须为地板种类 id 或 null：' + String(id));
-  }
+  dss.floor.checkRef(def.floor, '[dss.area] 区域 ' + String(id));
   const out = dss.area.table.register(id, def);
   dss.place.clearGround();
   return out;
@@ -345,21 +385,15 @@ dss.area.list = function (block) {
 dss.place.generate = function (block) {
   const size = dss.grid.size(block);
   const def = dss.place.get(block);
-  const base = def.floor === undefined ? 'plain' : def.floor;
   /** @type {Array<Array<string | null>>} */
-  const floor = [];
-  for (let y = 0; y < size.h; y += 1) {
-    floor.push(new Array(size.w).fill(base));
-  }
+  const floor = dss.grid.sheet(block, def.floor === undefined ? 'plain' : def.floor);
   for (const id of dss.area.list(block)) {
     const a = dss.area.get(id);
-    const ints = [a.x, a.y, a.w, a.h].every((n) => Number.isInteger(n));
-    if (!ints || a.w < 1 || a.h < 1 || a.x < 0 || a.y < 0 || a.x + a.w > size.w || a.y + a.h > size.h) {
-      throw new RangeError('[dss.place] 区域的矩形不是整数或越出区块：' + id + ' → ' + block);
+    dss.grid.checkRect(a.x, a.y, a.w, a.h, '[dss.place] 区域 ' + id);
+    if (a.x < 0 || a.y < 0 || a.x + a.w > size.w || a.y + a.h > size.h) {
+      throw new RangeError('[dss.place] 区域的矩形越出区块：' + id + ' → ' + block);
     }
-    if (a.floor !== null && typeof a.floor !== 'string') {
-      throw new TypeError('[dss.place] 区域的 floor 须为地板种类 id 或 null：' + id);
-    }
+    dss.floor.checkRef(a.floor, '[dss.place] 区域 ' + id);
     for (let y = a.y; y < a.y + a.h; y += 1) {
       for (let x = a.x; x < a.x + a.w; x += 1) {
         floor[y][x] = a.floor;
@@ -483,12 +517,22 @@ dss.place.touch = function (id) {
  * @returns {'hidden'|'available'|'open'}
  */
 dss.place.state = function (id) {
-  const def = dss.place.get(id);
-  if (!def) {
-    throw new Error('[dss.place] 地点未登记：' + String(id));
-  }
+  const def = dss.place.need(id, 'dss.place.state');
   const n = dss.place.node(id);
   return n ? n.state : def.state;
+};
+
+/**
+ * 写地点状态的唯一入口：touch 该地点，把节点的 state 改为 to，再发 placestate { id, from, to }（from 为改之前的状态）。
+ * 不做任何前提检查：能不能转由 dss.place.reveal、open、close 各自判；后人加新的状态转换也经它写。
+ * @param {string} id 未登记、上级缺失或 kind 层级不符 throw Error
+ * @param {'hidden'|'available'|'open'} to
+ * @returns {void}
+ */
+dss.place.setState = function (id, to) {
+  const from = dss.place.state(id);
+  dss.place.touch(id).state = to;
+  dss.emit('placestate', { id, from, to });
 };
 
 /**
@@ -499,15 +543,11 @@ dss.place.state = function (id) {
  * @returns {boolean} state 不是 'hidden' 返回 false、什么都不变
  */
 dss.place.reveal = function (id) {
-  const def = dss.place.get(id);
-  if (!def || def.kind !== 'block') {
-    throw new TypeError('[dss.place] reveal 只收区块：' + String(id));
-  }
+  dss.place.need(id, 'dss.place.reveal', 'block');
   if (dss.place.state(id) !== 'hidden') {
     return false;
   }
-  dss.place.touch(id).state = 'available';
-  dss.emit('placestate', { id, from: 'hidden', to: 'available' });
+  dss.place.setState(id, 'available');
   return true;
 };
 
@@ -522,8 +562,7 @@ dss.place.open = function (id) {
   if (dss.place.state(id) !== 'available' || dss.wormhole.coreOf(id) === null) {
     return false;
   }
-  dss.place.touch(id).state = 'open';
-  dss.emit('placestate', { id, from: 'available', to: 'open' });
+  dss.place.setState(id, 'open');
   dss.emit('placeopen', { id });
   return true;
 };
@@ -536,10 +575,7 @@ dss.place.open = function (id) {
  * @returns {boolean} state 不是 'open' 返回 false、什么都不变
  */
 dss.place.close = function (id) {
-  const def = dss.place.get(id);
-  if (!def || def.kind !== 'block') {
-    throw new TypeError('[dss.place] close 只收区块：' + String(id));
-  }
+  dss.place.need(id, 'dss.place.close', 'block');
   if (dss.place.state(id) !== 'open') {
     return false;
   }
@@ -549,9 +585,9 @@ dss.place.close = function (id) {
       delete n[k];
     }
   }
-  n.state = 'available';
   n.layers = {};
-  dss.emit('placestate', { id, from: 'open', to: 'available' });
+  // 先清节点再改状态：placestate 的处理函数看到的是已经清空的区块
+  dss.place.setState(id, 'available');
   return true;
 };
 
@@ -602,7 +638,7 @@ dss.place.deserialize = function (world) {
     dss.place.world = { children: {} };
     return;
   }
-  if (typeof world !== 'object' || Array.isArray(world)) {
+  if (!dss.place.isRecord(world)) {
     throw new TypeError('[dss.place] deserialize 的世界树须为对象');
   }
   const copy = JSON.parse(JSON.stringify(world));

@@ -6,6 +6,10 @@
 //   dss.grid.get(block, x, y, layer)（唯一按格读层入口）、dss.grid.at(block, x, y, layer)
 //   dss.grid.canPlace(block, x, y, w, h, opts)、dss.grid.put(block, x, y, w, h, obj, layer)、dss.grid.clear(block, x, y, layer)
 //   dss.grid.each(block, fn, layer)、dss.grid.passable(block, x, y)、dss.grid.distance(x1, y1, x2, y2)
+//   单一入口（同一语义只走这里，tests/20-place.test.js 的邻接表门禁逐条核对）：
+//     dss.layer.need(id)（层须已登记）、dss.grid.layerOf(layer, saved)（layer 参数解析）、dss.layer.union(into, tags)（标签去重并入）、
+//     dss.grid.checkRect(x, y, w, h, where)（矩形参数校验）、dss.grid.sheet(block, fill)（h 行 w 列的新矩阵）、
+//     dss.grid.matrix(block, layer)（读存档层矩阵）、dss.grid.hasFloor(block, x, y)（有没有地板）
 //   层标签与层（本文件登记）：标签 floor、building；层 floor（生成层）、building（存档层）
 //   本文件不发事件、没有 cfg 键（区块缺省尺寸的 cfg 键在 js/20-place.js）
 // [覆盖与扩展点] 后人怎么扩展本文件：
@@ -18,7 +22,7 @@
 //   - 画面棒查一格：get(…, 'floor') 为 null 或 undefined＝太空或出界；at(…) 非 null＝按建筑画；否则按地板画。
 // [本棒未写的档] 无（P0 全完成；本文件无 P1/P2）。
 // 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame（final/interfaces.md §1 第 5 条）。
-// 运行期依赖：dss.place.get/ground/node/touch/tags、dss.floor.get（js/20-place.js）、dss.tag.match、dss.warnOnce（js/00-core.js）、dss.build.field（js/40-build.js，只在读存档层格子标签时）。
+// 运行期依赖：dss.place.need/ground/node/touch/tags/isRecord/isTagList、dss.floor.get（js/20-place.js）、dss.tag.match、dss.warnOnce（js/00-core.js）、dss.build.field（js/40-build.js，只在读存档层格子标签时）。
 
 globalThis.dss = globalThis.dss || {};
 dss.layer = dss.layer || {};
@@ -80,6 +84,35 @@ dss.layer.set = function (id, path, value) {
   dss.layer.table.set(id, path, value);
 };
 
+/**
+ * 取已登记层的定义（「层须已登记」的唯一校验入口）。
+ * @param {string} id 层 id
+ * @returns {any} 层定义（带 id、tag、generated）
+ * 层未登记：throw Error。
+ */
+dss.layer.need = function (id) {
+  const def = dss.layer.get(id);
+  if (!def) {
+    throw new Error('[dss.layer] 层未登记：' + String(id));
+  }
+  return def;
+};
+
+/**
+ * 把 tags 里 into 还没有的标签按顺序接到 into 末尾（标签去重并入的唯一入口）。原地改 into。
+ * @param {string[]} into
+ * @param {string[]} tags
+ * @returns {string[]} into 本身
+ */
+dss.layer.union = function (into, tags) {
+  for (const t of tags) {
+    if (!into.includes(t)) {
+      into.push(t);
+    }
+  }
+  return into;
+};
+
 // —— 网格（final/interfaces.md §7.3）——
 
 /**
@@ -88,10 +121,7 @@ dss.layer.set = function (id, path, value) {
  * @returns {{ w: number, h: number }}
  */
 dss.grid.size = function (block) {
-  const def = dss.place.get(block);
-  if (!def || def.kind !== 'block') {
-    throw new TypeError('[dss.grid] 须为已登记的区块：' + String(block));
-  }
+  const def = dss.place.need(block, 'dss.grid.size', 'block');
   const orbit = def.zone === 'orbit';
   return {
     w: def.w === undefined ? (orbit ? dss.cfg.stationBlockW : dss.cfg.planetBlockW) : def.w,
@@ -107,15 +137,54 @@ dss.grid.size = function (block) {
  * 层未登记，或 saved 为真而该层是生成层：throw Error。
  */
 dss.grid.layerOf = function (layer, saved) {
-  const id = layer === undefined ? 'building' : layer;
-  const def = dss.layer.get(id);
-  if (!def) {
-    throw new Error('[dss.grid] 层未登记：' + String(id));
-  }
+  const def = dss.layer.need(layer === undefined ? 'building' : layer);
   if (saved && def.generated) {
-    throw new Error('[dss.grid] 生成层只由地图生成写入，不能按存档层读写：' + String(id));
+    throw new Error('[dss.grid] 生成层只由地图生成写入，不能按存档层读写：' + def.id);
   }
   return def;
+};
+
+/**
+ * 校验矩形参数（唯一入口）：x、y、w、h 须为整数且 w、h 不小于 1。不管是否越界。
+ * dss.grid.canPlace、dss.layer.match 与生成地形时套用区域共用。
+ * @param {number} x
+ * @param {number} y
+ * @param {number} w
+ * @param {number} h
+ * @param {string} where 报错消息的开头，如 '[dss.grid] canPlace'
+ * @returns {void}
+ * 不合格：throw RangeError。
+ */
+dss.grid.checkRect = function (x, y, w, h, where) {
+  if (![x, y, w, h].every((n) => Number.isInteger(n)) || w < 1 || h < 1) {
+    throw new RangeError(where + ' 的 x、y、w、h 须为整数且 w、h 不小于 1');
+  }
+};
+
+/**
+ * 按区块登记尺寸新建一张 h 行 w 列、每格都是 fill 的矩阵（唯一入口）。生成地板层与首次建存档层矩阵共用。
+ * @param {string} block 未登记或不是 block throw TypeError
+ * @param {any} fill 每格的初值（各格共用同一个值，只传 null 或字符串这类不可变值）
+ * @returns {any[][]}
+ */
+dss.grid.sheet = function (block, fill) {
+  const size = dss.grid.size(block);
+  const rows = [];
+  for (let y = 0; y < size.h; y += 1) {
+    rows.push(new Array(size.w).fill(fill));
+  }
+  return rows;
+};
+
+/**
+ * 读区块某个存档层的矩阵（唯一入口）。只读：不 touch、不创建。
+ * @param {string} block 区块 id
+ * @param {string} layer 存档层 id（调用方已经 dss.grid.layerOf 解析过）
+ * @returns {any[][] | undefined} 区块没动过或该层矩阵还没建为 undefined
+ */
+dss.grid.matrix = function (block, layer) {
+  const node = dss.place.node(block);
+  return node && node.layers ? node.layers[layer] : undefined;
 };
 
 /**
@@ -165,8 +234,7 @@ dss.grid.get = function (block, x, y, layer) {
   if (ground.floor[y][x] === null) {
     return undefined;
   }
-  const node = dss.place.node(block);
-  const m = node && node.layers ? node.layers[def.id] : undefined;
+  const m = dss.grid.matrix(block, def.id);
   if (!m || !m[y] || m[y][x] === undefined) {
     return null;
   }
@@ -215,9 +283,7 @@ dss.grid.at = function (block, x, y, layer) {
 dss.grid.canPlace = function (block, x, y, w, h, opts) {
   const o = opts || {};
   const def = dss.grid.layerOf(o.layer, true);
-  if (![x, y, w, h].every((n) => Number.isInteger(n)) || w < 1 || h < 1) {
-    throw new RangeError('[dss.grid] canPlace 的 x、y、w、h 须为整数且 w、h 不小于 1');
-  }
+  dss.grid.checkRect(x, y, w, h, '[dss.grid] canPlace');
   for (let cy = y; cy < y + h; cy += 1) {
     for (let cx = x; cx < x + w; cx += 1) {
       if (!dss.grid.hasFloor(block, cx, cy)) {
@@ -253,7 +319,7 @@ dss.grid.canPlace = function (block, x, y, w, h, opts) {
  */
 dss.grid.put = function (block, x, y, w, h, obj, layer) {
   const def = dss.grid.layerOf(layer, true);
-  if (obj === null || typeof obj !== 'object' || Array.isArray(obj)) {
+  if (!dss.place.isRecord(obj)) {
     throw new TypeError('[dss.grid] put 的建筑状态须为对象');
   }
   if (!dss.grid.canPlace(block, x, y, w, h, { layer: def.id })) {
@@ -263,15 +329,8 @@ dss.grid.put = function (block, x, y, w, h, obj, layer) {
   if (!node.layers) {
     node.layers = {};
   }
-  if (!node.layers[def.id]) {
-    const size = dss.grid.size(block);
-    const made = [];
-    for (let r = 0; r < size.h; r += 1) {
-      made.push(new Array(size.w).fill(null));
-    }
-    node.layers[def.id] = made;
-  }
-  const m = node.layers[def.id];
+  const m = dss.grid.matrix(block, def.id) || dss.grid.sheet(block, null);
+  node.layers[def.id] = m;
   if (!m[y + h - 1] || m[y + h - 1].length < x + w) {
     throw new Error('[dss.grid] 存档里的层矩阵与登记尺寸不符，写不进：' + block + ' ' + def.id);
   }
@@ -296,7 +355,7 @@ dss.grid.clear = function (block, x, y, layer) {
   if (!hit) {
     return null;
   }
-  const m = dss.place.node(block).layers[def.id];
+  const m = dss.grid.matrix(block, def.id);
   m[hit.y][hit.x] = null;
   // 占格是以左上角为起点的矩形，指针格只会在它的右下方
   for (let cy = hit.y; cy < m.length; cy += 1) {
@@ -320,15 +379,14 @@ dss.grid.clear = function (block, x, y, layer) {
 dss.grid.each = function (block, fn, layer) {
   const def = dss.grid.layerOf(layer, true);
   dss.grid.size(block);
-  const node = dss.place.node(block);
-  const m = node && node.layers ? node.layers[def.id] : undefined;
+  const m = dss.grid.matrix(block, def.id);
   if (!m) {
     return;
   }
   for (let y = 0; y < m.length; y += 1) {
     for (let x = 0; x < m[y].length; x += 1) {
       const c = m[y][x];
-      if (c !== null && typeof c === 'object' && !Array.isArray(c)) {
+      if (dss.place.isRecord(c)) {
         fn(c, x, y);
       }
     }
@@ -372,10 +430,7 @@ dss.grid.distance = function (x1, y1, x2, y2) {
  * @returns {string[] | null}
  */
 dss.layer.tagsAt = function (block, layer, x, y) {
-  const def = dss.layer.get(layer);
-  if (!def) {
-    throw new Error('[dss.layer] 层未登记：' + String(layer));
-  }
+  const def = dss.layer.need(layer);
   if (!dss.grid.hasFloor(block, x, y)) {
     return null;
   }
@@ -399,13 +454,7 @@ dss.layer.tagsAt = function (block, layer, x, y) {
     const t = dss.build.field(hit.obj.type, 'tags');
     own = Array.isArray(t) ? t : [];
   }
-  const out = [def.tag];
-  for (const t of own) {
-    if (!out.includes(t)) {
-      out.push(t);
-    }
-  }
-  return out;
+  return dss.layer.union([def.tag], own);
 };
 
 /**
@@ -430,14 +479,10 @@ dss.layer.match = function (block, layers, x, y, w, h, rule) {
   const requires = r.requires === undefined ? [] : r.requires;
   const forbids = r.forbids === undefined ? [] : r.forbids;
   const requiresAny = r.requiresAny === undefined ? [] : r.requiresAny;
-  for (const l of [layers, requires, forbids, requiresAny]) {
-    if (!Array.isArray(l) || l.some((s) => typeof s !== 'string')) {
-      throw new TypeError('[dss.layer] match 的 layers、requires、forbids、requiresAny 须为字符串数组');
-    }
+  if (![layers, requires, forbids, requiresAny].every((l) => dss.place.isTagList(l))) {
+    throw new TypeError('[dss.layer] match 的 layers、requires、forbids、requiresAny 须为字符串数组');
   }
-  if (![x, y, w, h].every((n) => Number.isInteger(n)) || w < 1 || h < 1) {
-    throw new RangeError('[dss.layer] match 的 x、y、w、h 须为整数且 w、h 不小于 1');
-  }
+  dss.grid.checkRect(x, y, w, h, '[dss.layer] match');
   dss.grid.size(block);
   const known = layers.filter((id) => {
     if (dss.layer.has(id)) {
@@ -450,22 +495,16 @@ dss.layer.match = function (block, layers, x, y, w, h, rule) {
   const missing = [];
   /** @type {string[]} */
   const forbidden = [];
-  /** @type {string[]} */
-  const union = [];
+  /** @type {string[]} 矩形里各格标签的并集（判 requiresAny 用） */
+  const seen = [];
   for (let cy = y; cy < y + h; cy += 1) {
     for (let cx = x; cx < x + w; cx += 1) {
       /** @type {string[]} */
       const have = [];
       for (const id of known) {
-        for (const t of dss.layer.tagsAt(block, id, cx, cy) || []) {
-          if (!have.includes(t)) {
-            have.push(t);
-          }
-          if (!union.includes(t)) {
-            union.push(t);
-          }
-        }
+        dss.layer.union(have, dss.layer.tagsAt(block, id, cx, cy) || []);
       }
+      dss.layer.union(seen, have);
       const res = dss.tag.match(have, { requires, forbids });
       if (!res.ok) {
         missing.push(...res.missing);
@@ -473,10 +512,9 @@ dss.layer.match = function (block, layers, x, y, w, h, rule) {
       }
     }
   }
-  const any = dss.tag.match(union, { requires: requiresAny });
-  const lack = requires.filter((t) => missing.includes(t)).concat(any.ok ? [] : any.missing);
-  const outMissing = lack.filter((t, i) => lack.indexOf(t) === i);
-  const outForbidden = forbids.filter((t, i) => forbidden.includes(t) && forbids.indexOf(t) === i);
+  const any = dss.tag.match(seen, { requires: requiresAny });
+  const outMissing = dss.layer.union([], requires.filter((t) => missing.includes(t)).concat(any.ok ? [] : any.missing));
+  const outForbidden = dss.layer.union([], forbids.filter((t) => forbidden.includes(t)));
   if (outMissing.length === 0 && outForbidden.length === 0) {
     return { ok: true };
   }

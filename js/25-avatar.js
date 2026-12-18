@@ -5,6 +5,8 @@
 //   dss.avatar.get()、dss.avatar.teleport(block, x, y)、dss.avatar.move(dx, dy)、dss.avatar.repair(addr)
 //   dss.avatar.absorb(addr)、dss.avatar.discharge(addr)、dss.avatar.onBlockRemove(payload)（blockremove 事件的处理，载入期已挂）
 //   dss.avatar.save()、dss.avatar.load(data)（存档提供者 avatar 的两个函数）
+//   单一入口（同一语义只走这里，tests/20-place.test.js 的邻接表门禁逐条核对）：
+//     dss.avatar.blank()（缺省状态）、dss.avatar.isIn(block)（化身是否在某区块）、dss.avatar.arrive(block, x, y, teleport)（落位并发 avatarmove）
 //   cfg 键：avatarCollide（走动时建筑是否挡路，缺省 false，未裁）
 //   事件：avatarmove { block, x, y, teleport }、avatarrepair { block, x, y }、avatarcharge { action, block, x, y, amount }（本文件发出）；blockremove（本文件处理）
 // [覆盖与扩展点] 后人怎么扩展本文件：
@@ -22,8 +24,42 @@ dss.avatar = dss.avatar || {};
 // 走动时建筑是否挡路〔未裁〕：false＝化身可以走到有建筑的格子上。
 dss.cfg.avatarCollide = false;
 
+/**
+ * 化身的缺省状态（唯一入口）：还没放进世界、不带电。载入期的初值与存档提供者 load 的缺省共用；每次返回新对象。
+ * @returns {{ block: string|null, x: number, y: number, carry: number }}
+ */
+dss.avatar.blank = function () {
+  return { block: null, x: 0, y: 0, carry: 0 };
+};
+
 /** @type {{ block: string|null, x: number, y: number, carry: number }} 运行期状态：所在区块（null＝还没放进世界）、格坐标、暂存电量（整数，单位「电」） */
-dss.avatar.state = { block: null, x: 0, y: 0, carry: 0 };
+dss.avatar.state = dss.avatar.blank();
+
+/**
+ * 化身是否在某个区块里（唯一入口）。载能、放电、亲手维修的「同区块」与随拆区块瞬移共用；还没放进世界时恒为 false。
+ * @param {string} block 区块 id
+ * @returns {boolean}
+ */
+dss.avatar.isIn = function (block) {
+  const s = dss.avatar.state;
+  return s.block !== null && s.block === block;
+};
+
+/**
+ * 把化身落到某格并发 avatarmove { block, x, y, teleport }（改位置的唯一入口）。不做任何检查：能不能去由 teleport、move 等调用方判；carry 不变。
+ * @param {string} block 区块 id
+ * @param {number} x
+ * @param {number} y
+ * @param {boolean} teleport 事件里的 teleport：true＝瞬移，false＝走过去
+ * @returns {void}
+ */
+dss.avatar.arrive = function (block, x, y, teleport) {
+  const s = dss.avatar.state;
+  s.block = block;
+  s.x = x;
+  s.y = y;
+  dss.emit('avatarmove', { block, x, y, teleport });
+};
 
 /**
  * [P0] 化身当前状态的拷贝（改返回值不影响运行期）。
@@ -46,11 +82,7 @@ dss.avatar.teleport = function (block, x, y) {
   if (dss.place.state(block) !== 'open' || !dss.grid.hasFloor(block, x, y)) {
     return false;
   }
-  const s = dss.avatar.state;
-  s.block = block;
-  s.x = x;
-  s.y = y;
-  dss.emit('avatarmove', { block, x, y, teleport: true });
+  dss.avatar.arrive(block, x, y, true);
   return true;
 };
 
@@ -77,9 +109,7 @@ dss.avatar.move = function (dx, dy) {
   if (dss.cfg.avatarCollide && !dss.grid.passable(s.block, x, y)) {
     return false;
   }
-  s.x = x;
-  s.y = y;
-  dss.emit('avatarmove', { block: s.block, x, y, teleport: false });
+  dss.avatar.arrive(s.block, x, y, false);
   return true;
 };
 
@@ -91,7 +121,7 @@ dss.avatar.move = function (dx, dy) {
  * @returns {{ ok: true } | { ok: false, reason: 'far'|'no_building'|'not_ready'|'no_wear' }}
  */
 dss.avatar.repair = function (addr) {
-  if (dss.avatar.state.block === null || dss.avatar.state.block !== addr.block) {
+  if (!dss.avatar.isIn(addr.block)) {
     return { ok: false, reason: 'far' };
   }
   const got = dss.build.get(addr);
@@ -120,7 +150,7 @@ dss.avatar.absorb = function (addr) {
   if (s.carry > 0) {
     return { ok: false, reason: 'full' };
   }
-  if (s.block === null || s.block !== addr.block) {
+  if (!dss.avatar.isIn(addr.block)) {
     return { ok: false, reason: 'far' };
   }
   const got = dss.build.get(addr);
@@ -148,7 +178,7 @@ dss.avatar.discharge = function (addr) {
   if (!(s.carry > 0)) {
     return { ok: false, reason: 'empty' };
   }
-  if (s.block === null || s.block !== addr.block) {
+  if (!dss.avatar.isIn(addr.block)) {
     return { ok: false, reason: 'far' };
   }
   const got = dss.build.get(addr);
@@ -171,8 +201,7 @@ dss.avatar.discharge = function (addr) {
  * @returns {void}
  */
 dss.avatar.onBlockRemove = function (payload) {
-  const s = dss.avatar.state;
-  if (s.block === null || payload.block !== s.block) {
+  if (!dss.avatar.isIn(payload.block)) {
     return;
   }
   const core = dss.wormhole.coreOf(payload.to);
@@ -180,10 +209,7 @@ dss.avatar.onBlockRemove = function (payload) {
     console.error('[dss.avatar] 所在区块被拆，但目标区块没有虫洞核心，化身留在原处：' + String(payload.to));
     return;
   }
-  s.block = core.block;
-  s.x = core.x;
-  s.y = core.y;
-  dss.emit('avatarmove', { block: s.block, x: s.x, y: s.y, teleport: true });
+  dss.avatar.arrive(core.block, core.x, core.y, true);
 };
 
 /**
@@ -201,11 +227,12 @@ dss.avatar.save = function () {
  */
 dss.avatar.load = function (data) {
   const d = data === null || typeof data !== 'object' ? {} : data;
+  const s = dss.avatar.blank();
   dss.avatar.state = {
-    block: typeof d.block === 'string' ? d.block : null,
-    x: Number.isInteger(d.x) ? d.x : 0,
-    y: Number.isInteger(d.y) ? d.y : 0,
-    carry: Number.isInteger(d.carry) ? d.carry : 0,
+    block: typeof d.block === 'string' ? d.block : s.block,
+    x: Number.isInteger(d.x) ? d.x : s.x,
+    y: Number.isInteger(d.y) ? d.y : s.y,
+    carry: Number.isInteger(d.carry) ? d.carry : s.carry,
   };
 };
 
