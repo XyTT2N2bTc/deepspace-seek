@@ -7,7 +7,8 @@
 #   1. git diff --shortstat <基准>...HEAD 输出含 deletion → 不通过
 #   2. git diff --no-renames --diff-filter=D --name-only <基准>...HEAD 输出非空 → 不通过
 #   3. git diff --numstat --diff-filter=M <基准>...HEAD 有以 - 开头的行 → 不通过
-# 退出码：三条全通过为 0，否则为 1（git diff 本身出错，如基准不存在，也按不通过计）。
+# 退出码：三条全通过为 0，否则为 1（git diff 本身出错，如基准不存在，也按不通过计；
+#   判定用的 grep 出错或找不到，同样按不通过计，不把「判不了」当成通过）。
 # 档位：P0 已完成；本块无 P1、P2。
 # 结构：三条命令都走 check 这一个入口；要加第四条就在文末再加一行 check 调用（标题里的 /3 同步改）。
 
@@ -16,12 +17,13 @@ range="$base...HEAD"
 fail=0
 
 if ! git fetch; then
-  echo "警告：git fetch 失败，继续用本地已有的 $base 判定"
+  echo "警告：git fetch 失败，继续用本地已有的基准判定： $base"
 fi
 
 # check <序号> <犯规正则> <犯规原因> <git diff 选项…>
 # 跑 git diff <选项…> <基准>...HEAD，打印标题与原始输出；原始输出里有一行匹配犯规正则（grep 基本正则）
-# 或 git diff 本身出错，就打印「不通过：原因」并把 fail 置 1，否则打印「通过」。
+# 或 git diff 本身出错，或 grep 自己出错（退出码不是 0 也不是 1），就打印「不通过：原因」并把 fail 置 1，
+# 否则打印「通过」。
 check() {
   number=$1
   foul_pattern=$2
@@ -30,10 +32,12 @@ check() {
   echo "== [$number/3] git diff $* $range"
   if out=$(git diff "$@" "$range"); then
     [ -n "$out" ] && printf '%s\n' "$out"
-    if ! printf '%s\n' "$out" | LC_ALL=C grep -q -- "$foul_pattern"; then
-      echo "通过"
-      return
-    fi
+    printf '%s\n' "$out" | LC_ALL=C grep -q -- "$foul_pattern"
+    case $? in
+      0) ;;
+      1) echo "通过"; return ;;
+      *) reason="grep 执行出错（判不了这条）" ;;
+    esac
   else
     reason="git diff 执行出错（如基准引用不存在）"
   fi
