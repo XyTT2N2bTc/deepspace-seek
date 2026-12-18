@@ -3,11 +3,15 @@
 // [写法] 每个 test 名＝验收场景标题；只载入 00-core 与 60-drone，别块（place、build、item、wormhole、compute、time、grid）一律用下面 world() 里的替身。
 // [覆盖与扩展点] 后人改了 E 的行为导致旧测试变红时，用 if (0) { 与 } 把旧 test 包起来，再在文件末尾追加新 test；不要改写旧行（0 删除）。
 // 档位分组：describe('@P0' / '@P1' / '@P2')，可用 node --test --test-name-pattern="@P0" "tests/60-drone.test.js" 单跑一档。
+// 文件末尾的 describe('@结构') 不对应验收场景：它按邻接表（ENTRIES）与允许的依赖边（EDGES）逐行查 js/60-drone.js 的源文本；
+//   给 E 加了新路径或新依赖导致它变红时，改源码走已有入口，或同批改那两张表并说明出处。
 'use strict';
 
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { load, plain } = require('./_harness.js');
+const fs = require('node:fs');
+const path = require('node:path');
+const { load, plain, ROOT } = require('./_harness.js');
 
 /** 本块发出的全部事件名（world() 统一记录）。 */
 const EVENTS = [
@@ -64,6 +68,77 @@ function box(slots, items) {
     };
   });
   return c;
+}
+
+/**
+ * 区块 b 里的一个地址。
+ * @param {number} x
+ * @param {number} y
+ */
+function addrAt(x, y) {
+  return {
+    block: 'b',
+    x,
+    y,
+  };
+}
+
+/** 一种 1×1、会磨损、一天建成的普通机器的类型定义（测试里临时登记用）。 */
+function unitType() {
+  return {
+    w: 1,
+    h: 1,
+    hp: 5,
+    buildDays: 1,
+  };
+}
+
+/**
+ * 排一条不带 data 的任务。
+ * @param {any} dss
+ * @param {string} block
+ * @param {string} kind
+ * @param {number[]} at
+ * @param {number} days
+ * @returns {string} 任务 ID
+ */
+function addTask(dss, block, kind, at, days) {
+  return dss.task.add(block, {
+    kind,
+    at,
+    days,
+  });
+}
+
+/**
+ * 一单冶炼作业（4 ore → 2 metal）。
+ * @param {number} start
+ * @param {number} end
+ */
+function smeltJob(start, end) {
+  return {
+    start,
+    end,
+    in: {
+      ore: 4,
+    },
+    out: {
+      metal: 2,
+    },
+  };
+}
+
+/**
+ * 期望的拒绝结果。
+ * @param {string} reason
+ * @param {object} [extra] 附带的键，如 { collected }
+ */
+function refused(reason, extra) {
+  return {
+    ok: false,
+    reason,
+    ...extra,
+  };
 }
 
 /**
@@ -467,26 +542,10 @@ function world() {
   return w;
 }
 
-const K_ADDR = {
-  block: 'b',
-  x: 9,
-  y: 9,
-};
-const M_ADDR = {
-  block: 'b',
-  x: 6,
-  y: 1,
-};
-const T_ADDR = {
-  block: 'b',
-  x: 12,
-  y: 1,
-};
-const S_ADDR = {
-  block: 'b',
-  x: 0,
-  y: 5,
-};
+const K_ADDR = addrAt(9, 9);
+const M_ADDR = addrAt(6, 1);
+const T_ADDR = addrAt(12, 1);
+const S_ADDR = addrAt(0, 5);
 
 describe('@P0', () => {
   test('任务种类登记与排任务带开始日与到期日', () => {
@@ -515,11 +574,7 @@ describe('@P0', () => {
 
     dss.task.register('probe', { done: () => true });
     const mine = [6, 1];
-    const id = dss.task.add('b', {
-      kind: 'probe',
-      at: mine,
-      days: 3,
-    });
+    const id = addTask(dss, 'b', 'probe', mine, 3);
     // 存下的 at 是自己的一份：调用方事后改数组不影响任务
     mine[0] = 99;
     assert.equal(id, 'task_1');
@@ -603,11 +658,7 @@ describe('@P0', () => {
     const w = world();
     const { dss } = w;
     dss.task.register('probe', { done: () => true });
-    const t = dss.task.add('b', {
-      kind: 'probe',
-      at: [6, 1],
-      days: 4,
-    });
+    const t = addTask(dss, 'b', 'probe', [6, 1], 4);
     const at = (day) => {
       dss.time.day = day;
       return dss.task.progress('b', t);
@@ -627,11 +678,7 @@ describe('@P0', () => {
     const results = [false, true];
     const seen = [];
     dss.task.register('probe', { done: (block, id, task) => { seen.push([block, id, task.kind]); return results.shift(); } });
-    const t = dss.task.add('b', {
-      kind: 'probe',
-      at: [6, 1],
-      days: 2,
-    });
+    const t = addTask(dss, 'b', 'probe', [6, 1], 2);
     const hit = {
       block: 'b',
       task: t,
@@ -654,11 +701,7 @@ describe('@P0', () => {
     const w2 = world();
     const order = [];
     w2.dss.task.register('probe', { done: (block, id) => { order.push(id); return true; } });
-    const mk = (days) => w2.dss.task.add('b', {
-      kind: 'probe',
-      at: [6, 1],
-      days,
-    });
+    const mk = (days) => addTask(w2.dss, 'b', 'probe', [6, 1], days);
     const late = mk(3);
     const early1 = mk(2);
     const early2 = mk(2);
@@ -675,20 +718,12 @@ describe('@P0', () => {
     dss.task.register('monthly', { settle: 'month', done: () => { n += 1; return true; } });
     let daily = 0;
     dss.task.register('probe', { done: () => { daily += 1; return true; } });
-    dss.task.add('b', {
-      kind: 'monthly',
-      at: [6, 1],
-      days: 20,
-    });
+    addTask(dss, 'b', 'monthly', [6, 1], 20);
     w.day(30);
     assert.equal(n, 0);
     assert.equal(dss.task.list('b').length, 1);
     // 按日的任务不在 month 事件里结算
-    dss.task.add('b', {
-      kind: 'probe',
-      at: [6, 1],
-      days: 1,
-    });
+    addTask(dss, 'b', 'probe', [6, 1], 1);
     dss.time.day = 31;
     dss.emit('month', {
       day: 31,
@@ -709,6 +744,8 @@ describe('@P0', () => {
       at: [6, 1],
     });
     w.day(10);
+    // 结算自己就会告警，不等读档
+    assert.equal(logs.warn.length, 1);
     dss.emit('load', {
       version: 1,
     });
@@ -767,11 +804,7 @@ describe('@P0', () => {
       free: 20,
     });
 
-    const mk = (kind, at, days) => dss.task.add('b', {
-      kind,
-      at,
-      days,
-    });
+    const mk = (kind, at, days) => addTask(dss, 'b', kind, at, days);
     const maintainId = mk('maintain', [6, 1], 1);
     mk('upgrade', [0, 5], 50);
     mk('build', [12, 1], 50);
@@ -839,11 +872,7 @@ describe('@P0', () => {
       free: 3,
     });
 
-    const mk = (kind, at) => dss.task.add('b', {
-      kind,
-      at,
-      days: 50,
-    });
+    const mk = (kind, at) => addTask(dss, 'b', kind, at, 50);
     mk('build', [6, 1]);
     w.T.job = {
       start: 10,
@@ -903,11 +932,7 @@ describe('@P0', () => {
     };
     w.put('b', 'mill', 3, 3);
     dss.task.register('probe', { done: () => true });
-    const mk = (kind, at) => dss.task.add('b', {
-      kind,
-      at,
-      days: 50,
-    });
+    const mk = (kind, at) => addTask(dss, 'b', kind, at, 50);
     const gone = [mk('build', [3, 3]), mk('scan', [3, 3]), mk('upgrade', [3, 3]), mk('maintain', [3, 3])];
     // 最近反例：不带 anchored 的种类、锚在别处的任务都不动
     const loose = mk('probe', [3, 3]);
@@ -959,11 +984,7 @@ describe('@P0', () => {
   test('建造与扫描任务到期分别建成工地与揭示区块', () => {
     const w = world();
     const { dss } = w;
-    dss.task.add('b', {
-      kind: 'build',
-      at: [3, 3],
-      days: 2,
-    });
+    addTask(dss, 'b', 'build', [3, 3], 2);
     dss.task.add('b', {
       kind: 'scan',
       at: [0, 0],
@@ -977,11 +998,7 @@ describe('@P0', () => {
     assert.deepEqual(w.calls.reveal, []);
     w.day(12);
     assert.deepEqual(w.calls.finish, [
-      {
-        block: 'b',
-        x: 3,
-        y: 3,
-      },
+      addrAt(3, 3),
     ]);
     assert.deepEqual(w.calls.reveal, ['h']);
     assert.deepEqual(plain(dss.task.list('b')), []);
@@ -1002,16 +1019,7 @@ function withRecipes(w) {
 
 /** 一单已结束、产出还没收走的冶炼作业。 */
 function endedJob() {
-  return {
-    start: 0,
-    end: 10,
-    in: {
-      ore: 4,
-    },
-    out: {
-      metal: 2,
-    },
-  };
+  return smeltJob(0, 10);
 }
 
 /** 把核心 K 里的 ore 改成 n 个。 */
@@ -1032,26 +1040,13 @@ describe('@P1', () => {
   test('点一下机器取货补货开工且月作业到下月初结束', () => {
     const w = withRecipes(world());
     const { dss } = w;
-    const first = dss.job.operate({
-      block: 'b',
-      x: 7,
-      y: 2,
-    });
+    const first = dss.job.operate(addrAt(7, 2));
     assert.deepEqual(plain(first), {
       ok: true,
       collected: {},
       end: 30,
     });
-    const job1 = {
-      start: 10,
-      end: 30,
-      in: {
-        ore: 4,
-      },
-      out: {
-        metal: 2,
-      },
-    };
+    const job1 = smeltJob(10, 30);
     assert.deepEqual(plain(w.M.job), job1);
     assert.equal(w.has('ore'), 6);
     assert.equal(w.M.inv, undefined);
@@ -1074,7 +1069,7 @@ describe('@P1', () => {
     dss.time.day = 20;
     assert.equal(dss.job.progress(M_ADDR), 0.5);
     assert.equal(dss.job.progress(T_ADDR), null);
-    assert.equal(dss.job.progress({ block: 'b', x: 40, y: 40 }), null);
+    assert.equal(dss.job.progress(addrAt(40, 40)), null);
 
     w.day(29);
     assert.deepEqual(w.of('jobdone'), []);
@@ -1142,15 +1137,10 @@ describe('@P1', () => {
     assert.deepEqual(w.calls.spend, []);
     assert.equal(dss.job.operate(T_ADDR).ok, true);
     assert.deepEqual(w.calls.plan, [[10000, 'job'], [3000, 'job']]);
-    w.types.free_m = {
-      w: 1,
-      h: 1,
-      hp: 5,
-      buildDays: 1,
-    };
+    w.types.free_m = unitType();
     const F = w.put('b', 'free_m', 15, 1);
     dss.recipe.register('free_m', { in: {}, out: { ore: 1 } });
-    assert.equal(dss.job.operate({ block: 'b', x: 15, y: 1 }).ok, true);
+    assert.equal(dss.job.operate(addrAt(15, 1)).ok, true);
     assert.deepEqual(plain(F.job.out), {
       ore: 1,
     });
@@ -1161,40 +1151,19 @@ describe('@P1', () => {
     const w2 = withRecipes(world());
     w2.M.job = endedJob();
     setOre(w2, 3);
-    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), {
-      ok: false,
-      reason: 'missing_items',
-      collected: {
-        metal: 2,
-      },
-    });
-    w2.types.box_t = {
-      w: 1,
-      h: 1,
-      hp: 5,
-      buildDays: 1,
-    };
+    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), refused('missing_items', { collected: { metal: 2 } }));
+    w2.types.box_t = unitType();
     w2.put('b', 'box_t', 15, 1, {
       job: endedJob(),
     });
-    assert.deepEqual(plain(w2.dss.job.operate({ block: 'b', x: 15, y: 1 })), {
-      ok: false,
-      reason: 'no_recipe',
-      collected: {
-        metal: 2,
-      },
-    });
+    assert.deepEqual(plain(w2.dss.job.operate(addrAt(15, 1))), refused('no_recipe', { collected: { metal: 2 } }));
     assert.deepEqual(w2.calls.plan, []);
     assert.deepEqual(w2.calls.spend, []);
 
     // 预支被拒：算力是最后一个检查，什么都不动
     const w3 = withRecipes(world());
     w3.planOk = false;
-    assert.deepEqual(plain(w3.dss.job.operate(M_ADDR)), {
-      ok: false,
-      reason: 'compute',
-      collected: {},
-    });
+    assert.deepEqual(plain(w3.dss.job.operate(M_ADDR)), refused('compute', { collected: {} }));
     assert.deepEqual(w3.calls.plan, [[10000, 'job']]);
     assert.equal(w3.has('ore'), 10);
     assert.deepEqual(w3.calls.take, []);
@@ -1234,15 +1203,10 @@ describe('@P1', () => {
     ]);
     assert.equal(w.has('metal'), 0);
 
-    w.types.kiln0 = {
-      w: 1,
-      h: 1,
-      hp: 5,
-      buildDays: 1,
-    };
+    w.types.kiln0 = unitType();
     w.put('b', 'kiln0', 15, 1);
     dss.recipe.register('kiln0', { mode: 'timer', days: 0, in: {}, out: { ore: 1 } });
-    assert.equal(dss.job.operate({ block: 'b', x: 15, y: 1 }).end, 16);
+    assert.equal(dss.job.operate(addrAt(15, 1)).end, 16);
 
     delete w.T.stop.wear;
     w.factor['b:12,1'] = 1;
@@ -1275,14 +1239,7 @@ describe('@P1', () => {
       junk_e: 1,
     });
     const stock = plain(w.K.inv);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
-      ok: false,
-      reason: 'no_room',
-      overflow: {
-        metal: 2,
-      },
-      collected: {},
-    });
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_room', { overflow: { metal: 2 }, collected: {} }));
     assert.deepEqual(plain(w.M.job), endedJob());
     assert.deepEqual(plain(w.K.inv), stock);
 
@@ -1292,14 +1249,7 @@ describe('@P1', () => {
       n: STACK - 1,
     };
     const stock2 = plain(w.K.inv);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
-      ok: false,
-      reason: 'no_room',
-      overflow: {
-        metal: 1,
-      },
-      collected: {},
-    });
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_room', { overflow: { metal: 1 }, collected: {} }));
     assert.deepEqual(plain(w.M.job), endedJob());
     assert.deepEqual(plain(w.K.inv), stock2);
     assert.deepEqual(w.calls.plan, []);
@@ -1309,31 +1259,16 @@ describe('@P1', () => {
 
     // 区块没有核心：没地方放，同样整单不取
     w.drop('b', 9, 9);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), {
-      ok: false,
-      reason: 'no_room',
-      overflow: {
-        metal: 2,
-      },
-      collected: {},
-    });
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_room', { overflow: { metal: 2 }, collected: {} }));
     assert.deepEqual(plain(w.M.job), endedJob());
   });
 
   test('开工的拒绝原因依序且已取的货照样进核心', () => {
     const w = withRecipes(world());
     const { dss } = w;
-    const refused = (reason, collected) => (collected ? {
-      ok: false,
-      reason,
-      collected,
-    } : {
-      ok: false,
-      reason,
-    });
-    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 40, y: 40 })), refused('no_building'));
+    assert.deepEqual(plain(dss.job.operate(addrAt(40, 40))), refused('no_building'));
     w.put('b', 'ghost_t', 30, 30);
-    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 30, y: 30 })), refused('no_building'));
+    assert.deepEqual(plain(dss.job.operate(addrAt(30, 30))), refused('no_building'));
     w.M.stop.build = true;
     assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('not_ready'));
     delete w.M.stop.build;
@@ -1352,7 +1287,7 @@ describe('@P1', () => {
     w.M.job = endedJob();
     w.M.stop.wear = true;
     setOre(w, 3);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('not_working', { metal: 2 }));
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('not_working', { collected: { metal: 2 } }));
     assert.equal(w.has('metal'), 2);
     assert.equal(w.M.job, undefined);
     assert.equal(w.of('jobcollect').length, 1);
@@ -1362,11 +1297,11 @@ describe('@P1', () => {
 
     // 原料不够：整单不开工；原料排在无人机之前
     setDrones(w, 'cargo_drone', 0);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('missing_items', {}));
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('missing_items', { collected: {} }));
     assert.equal(w.has('ore'), 3);
     assert.deepEqual(w.calls.take, []);
     setOre(w, 10);
-    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_drone', {}));
+    assert.deepEqual(plain(dss.job.operate(M_ADDR)), refused('no_drone', { collected: {} }));
     assert.equal(w.has('ore'), 10);
     assert.equal(w.M.job, undefined);
 
@@ -1377,30 +1312,21 @@ describe('@P1', () => {
         build: true,
       },
     });
-    w2.dss.task.add('b', {
-      kind: 'build',
-      at: [15, 5],
-      days: 50,
-    });
+    addTask(w2.dss, 'b', 'build', [15, 5], 50);
     w2.T.job = {
       ...endedJob(),
       end: 15,
     };
     assert.equal(w2.dss.drone.cargo('b').free, 0);
-    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), refused('no_drone', {}));
+    assert.deepEqual(plain(w2.dss.job.operate(M_ADDR)), refused('no_drone', { collected: {} }));
     assert.deepEqual(w2.calls.plan, []);
 
     // 没有配方、也没有作业：不告警
     const w3 = withRecipes(world());
-    w3.types.box_t = {
-      w: 1,
-      h: 1,
-      hp: 5,
-      buildDays: 1,
-    };
+    w3.types.box_t = unitType();
     w3.put('b', 'box_t', 15, 1);
-    assert.deepEqual(plain(w3.dss.job.operate(K_ADDR)), refused('no_recipe', {}));
-    assert.deepEqual(plain(w3.dss.job.operate({ block: 'b', x: 15, y: 1 })), refused('no_recipe', {}));
+    assert.deepEqual(plain(w3.dss.job.operate(K_ADDR)), refused('no_recipe', { collected: {} }));
+    assert.deepEqual(plain(w3.dss.job.operate(addrAt(15, 1))), refused('no_recipe', { collected: {} }));
     assert.deepEqual(w3.logs.warn, []);
 
     // 批量逐台独立：只有 1 架空闲时先点的开工、后点的被拒
@@ -1408,7 +1334,7 @@ describe('@P1', () => {
     setDrones(w4, 'cargo_drone', 1);
     assert.equal(w4.dss.job.operate(M_ADDR).ok, true);
     const mJob = plain(w4.M.job);
-    assert.deepEqual(plain(w4.dss.job.operate(T_ADDR)), refused('no_drone', {}));
+    assert.deepEqual(plain(w4.dss.job.operate(T_ADDR)), refused('no_drone', { collected: {} }));
     assert.deepEqual(plain(w4.M.job), mJob);
     assert.equal(w4.T.job, undefined);
   });
@@ -1416,12 +1342,7 @@ describe('@P1', () => {
   test('配方被注释掉时点击只取货并只告警一次', () => {
     const w = world();
     const { dss, logs } = w;
-    w.types.old_m = {
-      w: 1,
-      h: 1,
-      hp: 5,
-      buildDays: 1,
-    };
+    w.types.old_m = unitType();
     const old = () => ({
       job: {
         start: 0,
@@ -1436,15 +1357,9 @@ describe('@P1', () => {
     });
     const a = w.put('b', 'old_m', 15, 1, old());
     const b = w.put('b', 'old_m', 16, 1, old());
-    const want = {
-      ok: false,
-      reason: 'no_recipe',
-      collected: {
-        metal: 3,
-      },
-    };
-    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 15, y: 1 })), want);
-    assert.deepEqual(plain(dss.job.operate({ block: 'b', x: 16, y: 1 })), want);
+    const want = refused('no_recipe', { collected: { metal: 3 } });
+    assert.deepEqual(plain(dss.job.operate(addrAt(15, 1))), want);
+    assert.deepEqual(plain(dss.job.operate(addrAt(16, 1))), want);
     assert.equal(w.has('metal'), 6);
     assert.equal(a.job, undefined);
     assert.equal(b.job, undefined);
@@ -1466,7 +1381,7 @@ describe('@P1', () => {
     w.calls.buildDays.length = 0;
     w.days['b:6,1'] = 5;
     dss.cfg.maintainDaysPercent = 50;
-    assert.equal(dss.drone.maintainDays({ block: 'b', x: 7, y: 2 }), 3);
+    assert.equal(dss.drone.maintainDays(addrAt(7, 2)), 3);
     assert.deepEqual(w.calls.buildDays, [['b', 'smelter', 6, 1]]);
     // 先乘后除：100 天的 7% 恰为 7（写成乘 0.07 会得 7.000000000000001 再进成 8）
     dss.cfg.maintainDaysPercent = 7;
@@ -1474,16 +1389,12 @@ describe('@P1', () => {
     dss.cfg.maintainDaysPercent = 10;
     // 工期读作 0 时也至少 1 天
     assert.equal(daysFor(0), 1);
-    throwsName(() => dss.drone.maintainDays({ block: 'b', x: 40, y: 40 }), 'Error');
+    throwsName(() => dss.drone.maintainDays(addrAt(40, 40)), 'Error');
     w.put('b', 'ghost_t', 30, 30);
-    throwsName(() => dss.drone.maintainDays({ block: 'b', x: 30, y: 30 }), 'Error');
+    throwsName(() => dss.drone.maintainDays(addrAt(30, 30)), 'Error');
 
     w.days['b:6,1'] = 25;
-    const r = dss.drone.maintain({
-      block: 'b',
-      x: 7,
-      y: 2,
-    });
+    const r = dss.drone.maintain(addrAt(7, 2));
     assert.equal(r.ok, true);
     assert.deepEqual(plain(dss.task.get('b', r.task)), {
       kind: 'maintain',
@@ -1517,10 +1428,7 @@ describe('@P1', () => {
       const w = world();
       setup(w);
       const before = w.dss.task.list('b').length;
-      assert.deepEqual(plain(w.dss.drone.maintain(addr || M_ADDR)), {
-        ok: false,
-        reason,
-      });
+      assert.deepEqual(plain(w.dss.drone.maintain(addr || M_ADDR)), refused(reason));
       assert.equal(w.dss.task.list('b').length, before);
       return w;
     };
@@ -1528,22 +1436,10 @@ describe('@P1', () => {
       w.M.stop.build = true;
     };
     const taskOnM = (w) => {
-      w.dss.task.add('b', {
-        kind: 'maintain',
-        at: [6, 1],
-        days: 5,
-      });
+      addTask(w.dss, 'b', 'maintain', [6, 1], 5);
     };
-    refuse(() => {}, 'no_building', {
-      block: 'b',
-      x: 40,
-      y: 40,
-    });
-    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', {
-      block: 'b',
-      x: 30,
-      y: 30,
-    });
+    refuse(() => {}, 'no_building', addrAt(40, 40));
+    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', addrAt(30, 30));
     refuse(siteM, 'not_ready');
     refuse(() => {}, 'no_wear', K_ADDR);
     refuse(taskOnM, 'already');
@@ -1552,16 +1448,8 @@ describe('@P1', () => {
     refuse((w) => { taskOnM(w); setDrones(w, 'work_drone', 3); }, 'already');
     // 别处的 maintain 任务、本机的别种任务都不算「已有」
     const other = world();
-    other.dss.task.add('b', {
-      kind: 'maintain',
-      at: [12, 1],
-      days: 5,
-    });
-    other.dss.task.add('b', {
-      kind: 'scan',
-      at: [6, 1],
-      days: 5,
-    });
+    addTask(other.dss, 'b', 'maintain', [12, 1], 5);
+    addTask(other.dss, 'b', 'scan', [6, 1], 5);
     assert.equal(other.dss.drone.maintain(M_ADDR).ok, true);
 
     const few = refuse((w) => { setDrones(w, 'work_drone', 3); w.spendOk = false; }, 'no_work_drone');
@@ -1576,11 +1464,7 @@ describe('@P1', () => {
   test('升级交材料后排读条任务并按格数占工程无人机', () => {
     const w = world();
     const { dss } = w;
-    const r = dss.drone.upgrade({
-      block: 'b',
-      x: 2,
-      y: 6,
-    }, K_ADDR);
+    const r = dss.drone.upgrade(addrAt(2, 6), K_ADDR);
     assert.equal(r.ok, true);
     const cost = {
       metal: 2,
@@ -1630,10 +1514,7 @@ describe('@P1', () => {
       setup(w);
       const before = w.dss.task.list('b', { kind: 'upgrade' }).length;
       const src = from === null ? undefined : (from || K_ADDR);
-      assert.deepEqual(plain(w.dss.drone.upgrade(target || S_ADDR, src)), {
-        ok: false,
-        reason,
-      });
+      assert.deepEqual(plain(w.dss.drone.upgrade(target || S_ADDR, src)), refused(reason));
       untouched(w, before);
       return w;
     };
@@ -1649,22 +1530,10 @@ describe('@P1', () => {
       assert.deepEqual(w.calls.spend, []);
     };
     const taskOnS = (w) => {
-      w.dss.task.add('b', {
-        kind: 'upgrade',
-        at: [0, 5],
-        days: 5,
-      });
+      addTask(w.dss, 'b', 'upgrade', [0, 5], 5);
     };
-    refuse(() => {}, 'no_building', {
-      block: 'b',
-      x: 40,
-      y: 40,
-    });
-    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', {
-      block: 'b',
-      x: 30,
-      y: 30,
-    });
+    refuse(() => {}, 'no_building', addrAt(40, 40));
+    refuse((w) => w.put('b', 'ghost_t', 30, 30), 'no_building', addrAt(30, 30));
     refuse(() => {}, 'no_upgrade', M_ADDR);
     refuse((w) => { w.S.stop.build = true; }, 'not_ready');
     throwsFor('nope');
@@ -1730,10 +1599,7 @@ describe('@P1', () => {
       ok: false,
       reason: 'missing_items',
     });
-    assert.deepEqual(plain(lost.dss.drone.upgrade(S_ADDR, K_ADDR)), {
-      ok: false,
-      reason: 'missing_items',
-    });
+    assert.deepEqual(plain(lost.dss.drone.upgrade(S_ADDR, K_ADDR)), refused('missing_items'));
     assert.deepEqual(plain(lost.dss.task.list('b')), []);
 
     // 不要材料也不要算力的升级：不给 from 也行，不调 send 与 spend
@@ -1749,11 +1615,7 @@ describe('@P1', () => {
       },
     };
     free.put('b', 'seg_free', 20, 20);
-    const r = free.dss.drone.upgrade({
-      block: 'b',
-      x: 20,
-      y: 20,
-    });
+    const r = free.dss.drone.upgrade(addrAt(20, 20));
     assert.equal(r.ok, true);
     assert.equal(free.dss.task.get('b', r.task).endDay, 13);
     assert.deepEqual(free.calls.send, []);
@@ -1763,11 +1625,7 @@ describe('@P1', () => {
   test('任务与作业随存档往返并读档后照常结算', () => {
     const w = withRecipes(world());
     const { dss } = w;
-    dss.task.add('b', {
-      kind: 'maintain',
-      at: [6, 1],
-      days: 3,
-    });
+    addTask(dss, 'b', 'maintain', [6, 1], 3);
     assert.equal(dss.job.operate(T_ADDR).end, 15);
     const work = plain(dss.drone.work('b'));
     const cargo = plain(dss.drone.cargo('b'));
@@ -1805,11 +1663,7 @@ describe('@P1', () => {
       yieldTag: 'vein',
     };
     const R = w.put('b', 'miner_t', 20, 1);
-    const R_ADDR = {
-      block: 'b',
-      x: 20,
-      y: 1,
-    };
+    const R_ADDR = addrAt(20, 1);
     dss.recipe.register('miner_t', { tokens: 5000, in: {}, out: {} });
     const mixed = {
       ore: 2,
@@ -1818,7 +1672,7 @@ describe('@P1', () => {
     w.yields['b:20,1'] = {
       ...mixed,
     };
-    assert.equal(dss.job.operate({ block: 'b', x: 21, y: 2 }).ok, true);
+    assert.equal(dss.job.operate(addrAt(21, 2)).ok, true);
     assert.deepEqual(plain(R.job.out), mixed);
     assert.deepEqual(plain(R.job.in), {});
     assert.deepEqual(w.of('jobstart')[0].out, mixed);
@@ -1836,11 +1690,7 @@ describe('@P1', () => {
 
     dss.time.day = 30;
     w.yields['b:20,1'] = null;
-    assert.deepEqual(plain(dss.job.operate(R_ADDR)), {
-      ok: false,
-      reason: 'no_yield',
-      collected: mixed,
-    });
+    assert.deepEqual(plain(dss.job.operate(R_ADDR)), refused('no_yield', { collected: mixed }));
     assert.equal(R.job, undefined);
     assert.equal(w.has('rare_ore'), 2);
     assert.equal(w.calls.plan.length, 2);
@@ -1888,16 +1738,7 @@ describe('@P1', () => {
     dss.recipe.set('smelter', 'tokens', 8000);
     assert.deepEqual(pick(dss.recipe.of('smelter')), ['smelter', 'timer', 2, 8000]);
     assert.deepEqual(plain(w.M.job), mJob);
-    assert.deepEqual(mJob, {
-      start: 10,
-      end: 30,
-      in: {
-        ore: 4,
-      },
-      out: {
-        metal: 2,
-      },
-    });
+    assert.deepEqual(mJob, smeltJob(10, 30));
   });
 });
 
@@ -1905,16 +1746,8 @@ describe('@P2', () => {
   test('拆区块时不动任务', () => {
     const w = world();
     const { dss } = w;
-    dss.task.add('b', {
-      kind: 'maintain',
-      at: [6, 1],
-      days: 5,
-    });
-    dss.task.add('b', {
-      kind: 'build',
-      at: [0, 0],
-      days: 5,
-    });
+    addTask(dss, 'b', 'maintain', [6, 1], 5);
+    addTask(dss, 'b', 'build', [0, 0], 5);
     const before = plain(dss.task.list('b'));
     dss.emit('unbuild', {
       block: 'b',
@@ -1935,26 +1768,13 @@ describe('@P2', () => {
     const w = world();
     const { dss } = w;
     dss.task.register('probe', { done: () => true });
-    const mk = (block, kind, at) => dss.task.add(block, {
-      kind,
-      at,
-      days: 20,
-    });
+    const mk = (block, kind, at) => addTask(dss, block, kind, at, 20);
     const build = mk('b', 'build', [9, 9]);
     const maintain = mk('b', 'maintain', [6, 1]);
     const upgrade = mk('b', 'upgrade', [0, 5]);
     // 最近反例：别的区块里坐标相同的任务不动
     const far = mk('c', 'probe', [9, 9]);
-    w.M.job = {
-      start: 10,
-      end: 30,
-      in: {
-        ore: 4,
-      },
-      out: {
-        metal: 2,
-      },
-    };
+    w.M.job = smeltJob(10, 30);
     const to = [5, 5];
     dss.emit('buildmove', {
       block: 'b',
@@ -1992,5 +1812,181 @@ describe('@P2', () => {
     assert.equal(typeof dss.job.progress, 'function');
     const added = Object.keys(dss.cfg).filter((k) => !(k in base.dss.cfg)).sort();
     assert.deepEqual(added, ['maintainDaysPercent', 'maintainTokensPerDay']);
+  });
+});
+
+/**
+ * 邻接表：一个语义只有一个入口。每行＝[语义, 允许出现这种写法的函数（入口）, 判据（对非注释源码行逐行匹配）, 反例（写在别的函数里即红）]。
+ * 改了路径就同批改这张表：表里没列的函数用了这种写法＝红；表里列了、函数里已经没有这种写法＝红。
+ */
+const ENTRIES = [
+  ['读写区块任务表本体', ['dss.task.rows', 'dss.task.add'], /\.tasks\b/, 'return dss.place.node(block).tasks;'],
+  ['读写任务种类登记表', ['dss.task.register', 'dss.task.def', 'dss.task.known', 'dss.task.ids'], /dss\.task\.table\./, 'return dss.task.table.get(kind);'],
+  ['对未登记的任务种类告警', ['dss.task.checkKinds'], /warnOnce\('task:/, "dss.warnOnce('task:' + kind, kind);"],
+  ['算读条进度', ['dss.task.elapsed'], /Math\.min\(1, Math\.max\(0/, 'return Math.min(1, Math.max(0, a / b));'],
+  ['按锚格比对任务', ['dss.task.list'], /\.at\[[01]\] [!=]==/, 'if (t.at[0] === x) {}'],
+  ['发 taskstart', ['dss.task.add'], /emit\('taskstart'/, "dss.emit('taskstart', {});"],
+  ['发 taskcancel', ['dss.task.cancel'], /emit\('taskcancel'/, "dss.emit('taskcancel', {});"],
+  ['发 taskdone 与 taskblocked', ['dss.task.settle'], /emit\('task(done|blocked)'/, "dss.emit('taskdone', {});"],
+  ['发 jobcollect', ['dss.job.collectFrom'], /emit\('jobcollect'/, "dss.emit('jobcollect', {});"],
+  ['发 jobstart', ['dss.job.startOn'], /emit\('jobstart'/, "dss.emit('jobstart', {});"],
+  ['发 jobdone', ['dss.job.announce'], /emit\('jobdone'/, "dss.emit('jobdone', {});"],
+  ['写入与删除作业', ['dss.job.startOn', 'dss.job.collectFrom'], /\.obj\.job = |delete \w+\.obj\.job/, 'delete b.obj.job;'],
+  ['算月作业结束日', ['dss.job.monthEnd'], /dss\.cfg\.daysPerMonth/, 'return day + dss.cfg.daysPerMonth;'],
+  ['预支下月算力', ['dss.job.startOn'], /dss\.compute\.plan\(/, "dss.compute.plan(1, 'job');"],
+  ['当场花本月算力', ['dss.drone.payTokens'], /dss\.compute\.spend\(/, "dss.compute.spend(1, 'drone');"],
+  ['拼地址', ['dss.drone.addr'], /^\s*x[,:]/, '    x: b.x,'],
+  ['按地址取建筑记录', ['dss.drone.site', 'dss.job.progress'], /dss\.build\.get\(/, 'const b = dss.build.get(addr);'],
+  ['取本区块核心', ['dss.drone.coreBox'], /dss\.wormhole\.coreOf\(/, 'const core = dss.wormhole.coreOf(block);'],
+  ['抄清单去 undefined', ['dss.drone.copyItems'], /items\[id\]/, 'if (items[id] !== undefined) {}'],
+  ['拼拒绝结果', ['dss.drone.refusal'], /ok: false/, '    ok: false,'],
+  ['拼无人机占用三元组', ['dss.drone.fleet'], /^\s*free: /, '    free: Math.max(0, total - used),'],
+  ['按任务求无人机占用', ['dss.drone.taskNeed'], /dss\.drone\.anchorType\(/, 'const type = dss.drone.anchorType(block, t.at);'],
+  ['算维护天数', ['dss.drone.maintainDays'], /dss\.cfg\.maintainDaysPercent(?! =)/, 'return n * dss.cfg.maintainDaysPercent;'],
+  ['算维护算力', ['dss.drone.maintain'], /dss\.cfg\.maintainTokensPerDay(?! =)/, 'return n * dss.cfg.maintainTokensPerDay;'],
+  ['校验升级定义', ['dss.drone.upgradeDays'], /'upgrade\.(to|days)'/, "return dss.build.field(type, 'upgrade.days');"],
+  ['经虫洞付材料', ['dss.drone.upgrade'], /dss\.wormhole\.send\(/, 'dss.wormhole.send(from, dst, cost, {});'],
+  ['读写配方登记表', ['dss.recipe.register', 'dss.recipe.get', 'dss.recipe.has', 'dss.recipe.ids', 'dss.recipe.set'], /dss\.recipe\.table\./, 'return dss.recipe.table.get(id);'],
+  ['按机器取配方', ['dss.recipe.of'], /dss\.recipe\.get\(/, 'return dss.recipe.get(type);'],
+];
+
+/**
+ * 跨块依赖的允许边（定义集合，不是豁免）：模块 → 允许的成员，'*' 为整个模块。
+ * 出处：final/interfaces.md §11.6「依赖」一行，加 §1 的全局件（cfg、registry、on、emit）。
+ * place.list 不在 §11.6 那一行里：§11.1 的 dss.task.all 要「按地点登记顺序」枚举区块，只有 dss.place.list 能枚举；已交协调者裁。
+ */
+const EDGES = {
+  place: ['node', 'touch', 'reveal', 'state', 'list'],
+  build: ['get', 'list', 'known', 'field', 'container', 'isWorking', 'isBuilt', 'finish', 'maintain', 'finishUpgrade', 'distanceFactor', 'buildDays', 'yieldOut'],
+  item: '*',
+  wormhole: ['coreOf', 'send'],
+  compute: ['spend', 'plan'],
+  time: ['day'],
+  tag: '*',
+  cfg: '*',
+  task: '*',
+  drone: '*',
+  job: '*',
+  recipe: '*',
+};
+
+/** dss 上直接挂的全局函数里，本块可以调的。 */
+const GLOBALS = ['registry', 'on', 'emit', 'uid', 'warnOnce'];
+
+/**
+ * 把源文件切成非注释的代码行，每行带所在的公开函数名（不在任何公开函数里的记 '（顶层）'）。
+ * @param {string} text
+ * @returns {Array<{ n: number, fn: string, code: string }>}
+ */
+function codeLines(text) {
+  const out = [];
+  let fn = '（顶层）';
+  text.split('\n').forEach((raw, i) => {
+    const open = raw.match(/^(dss\.\w+\.\w+) = function\b/);
+    if (open) {
+      fn = open[1];
+    }
+    if (!/^\s*(\/\/|\/\*|\*)/.test(raw)) {
+      out.push({
+        n: i + 1,
+        fn,
+        code: raw,
+      });
+    }
+    if (raw === '};') {
+      fn = '（顶层）';
+    }
+  });
+  return out;
+}
+
+/**
+ * 按邻接表查源文件。
+ * @param {string} text
+ * @returns {string[]} 违规清单，空＝源码与表一致
+ */
+function checkEntries(text) {
+  const bad = [];
+  const lines = codeLines(text);
+  for (const [name, allowed, re] of ENTRIES) {
+    const users = lines.filter((l) => re.test(l.code));
+    for (const l of users) {
+      if (!allowed.includes(l.fn)) {
+        bad.push('语义「' + name + '」绕过入口：' + l.fn + ' 第 ' + l.n + ' 行');
+      }
+    }
+    for (const fn of allowed) {
+      if (!users.some((l) => l.fn === fn)) {
+        bad.push('语义「' + name + '」表有源无：' + fn);
+      }
+    }
+  }
+  return bad;
+}
+
+/**
+ * 查源文件里对 dss 的调用是否都在允许边内。
+ * @param {string} text
+ * @returns {string[]} 违规清单
+ */
+function checkEdges(text) {
+  const bad = [];
+  for (const l of codeLines(text)) {
+    for (const m of l.code.matchAll(/\bdss\.([A-Za-z_]\w*)(?:\.([A-Za-z_]\w*))?/g)) {
+      const [, mod, member] = m;
+      const allowed = Object.prototype.hasOwnProperty.call(EDGES, mod) ? EDGES[mod] : null;
+      const ok = allowed === null ? GLOBALS.includes(mod) && member === undefined : allowed === '*' || member === undefined || allowed.includes(member);
+      if (!ok) {
+        bad.push('不在允许边内：dss.' + mod + (member ? '.' + member : '') + ' 第 ' + l.n + ' 行');
+      }
+    }
+  }
+  return bad;
+}
+
+describe('@结构', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'js', '60-drone.js'), 'utf8');
+
+  test('同一语义只走一条路径', () => {
+    assert.deepEqual(checkEntries(text), []);
+    for (const [name, allowed, re, sample] of ENTRIES) {
+      assert.match(sample, re, '反例不合判据：' + name);
+      // 在别的函数里再写一遍：必红
+      const bypass = checkEntries(text + '\ndss.drone.intruder = function () {\n' + sample + '\n};\n');
+      assert.equal(bypass.filter((b) => b.startsWith('语义「' + name + '」绕过入口：dss.drone.intruder')).length, 1, '绕过未被报出：' + name);
+      // 入口改了名而表没跟着改：必红
+      for (const fn of allowed) {
+        const moved = checkEntries(text.replace('\n' + fn + ' = function', '\n' + fn + 'Moved = function'));
+        assert.ok(moved.includes('语义「' + name + '」表有源无：' + fn), '表源不一致未被报出：' + name + ' ' + fn);
+      }
+    }
+    // 注释里提到这些写法不算
+    assert.deepEqual(checkEntries(text + "\n// dss.compute.spend(1, 'drone');\n/**\n * { ok: false }\n */\n"), []);
+  });
+
+  test('跨块调用只走约定的依赖边', () => {
+    assert.deepEqual(checkEdges(text), []);
+    const bads = [
+      'dss.grid.distance(a, b);',
+      'dss.build.wear(addr);',
+      'dss.build.def(type);',
+      'dss.place.open(block);',
+      'dss.compute.refund(1);',
+      'dss.save.write();',
+      'dss.boot();',
+    ];
+    for (const line of bads) {
+      assert.equal(checkEdges(line).length, 1, '反例未被报出：' + line);
+    }
+    const goods = [
+      "dss.build.field(type, 'w');",
+      'dss.item.addMany(box, items);',
+      "dss.emit('jobdone', {});",
+      'if (dss.time.day < job.end && dss.cfg.anything) {}',
+      '// dss.grid.distance(a, b);',
+    ];
+    for (const line of goods) {
+      assert.deepEqual(checkEdges(line), [], '正例误报：' + line);
+    }
   });
 });
