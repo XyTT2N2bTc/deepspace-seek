@@ -4,7 +4,7 @@
 //   dss.place.register/get/has/ids/set、dss.place.list(filter)、dss.place.surfaceCount(body)、dss.place.tags(id)
 //   dss.place.generate(block)、dss.place.ground(block)、dss.place.clearGround()、dss.place.groundCache（Map：区块 id → 生成结果）
 //   dss.place.world（运行期世界树，即存档树的 world）、dss.place.path(id)、dss.place.node(id)、dss.place.touch(id)、dss.place.state(id)
-//   dss.place.reveal(id)、dss.place.open(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
+//   dss.place.reveal(id)、dss.place.open(id)、dss.place.close(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
 //   dss.place.kinds、dss.place.states、dss.place.zones（合法枚举值）、dss.place.isTagList(v)
 //   dss.floor.register/get/has/ids/set（地板种类；框架地板 plain）
 //   dss.area.register/get/has/ids/set、dss.area.list(block)
@@ -18,7 +18,7 @@
 //   - 放开某个地块特征的限制：把该标签的登记行前后各插一行斜杠星号、星号斜杠包掉（未登记标签在谓词里当作不存在）；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 //   - 地板只由 generate 写入：本文件没有、也不要加放地板或拆地板的函数（六轮依据 9）；要换某片地板就登记一个区域。
-// [本棒未写的档] 未写 P2：dss.place.close（拆区块重置）。不留占位。
+// [本棒未写的档] 无（P0/P1/P2 全完成）。
 // 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame（final/interfaces.md §1 第 5 条）。
 
 globalThis.dss = globalThis.dss || {};
@@ -525,6 +525,33 @@ dss.place.open = function (id) {
   dss.place.touch(id).state = 'open';
   dss.emit('placestate', { id, from: 'available', to: 'open' });
   dss.emit('placeopen', { id });
+  return true;
+};
+
+/**
+ * [P2] 拆区块的状态转换：open → available。只由 D 的 dss.build.removeBlock 清空区块后调用。
+ * 重置节点（final/interfaces.md §4 规则 8）：state 置 'available'、layers 置 {}，删掉除 state、children、layers 以外的全部键（含 tasks、lasers 与后人加的键），
+ * 节点本身留着（记着这块已揭示）。随后发 placestate { id, from: 'open', to: 'available' }。
+ * @param {string} id 区块 id；未登记或不是 block throw TypeError
+ * @returns {boolean} state 不是 'open' 返回 false、什么都不变
+ */
+dss.place.close = function (id) {
+  const def = dss.place.get(id);
+  if (!def || def.kind !== 'block') {
+    throw new TypeError('[dss.place] close 只收区块：' + String(id));
+  }
+  if (dss.place.state(id) !== 'open') {
+    return false;
+  }
+  const n = dss.place.touch(id);
+  for (const k of Object.keys(n)) {
+    if (k !== 'state' && k !== 'children' && k !== 'layers') {
+      delete n[k];
+    }
+  }
+  n.state = 'available';
+  n.layers = {};
+  dss.emit('placestate', { id, from: 'open', to: 'available' });
   return true;
 };
 
