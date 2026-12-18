@@ -1,10 +1,11 @@
 // @ts-check
 // [模块职责] 块 B 算力，加载序号 9：算力容量与基础消耗的汇总、两根算力条（本月已花 spent、下月已预支 planned）、当场花与预支下月、月结、compute 存档提供者。
 // [公开接口]
-//   状态：dss.compute.state { spent, planned }（即存档值；读用 dss.compute.spent()、dss.compute.planned()）
+//   状态：dss.compute.state { spent, planned }（即存档值，由 dss.compute.loadState 写出初值；读一律用 dss.compute.spent()、dss.compute.planned()）
 //   汇总：dss.compute.sum(key)、dss.compute.capacity()、dss.compute.base()、dss.compute.available()（下月可用＝容量减基础消耗，不为负）
 //   本月：dss.compute.tokens()、dss.compute.overdraft()、dss.compute.spend(n, reason)、dss.compute.spent()
 //   下月：dss.compute.plan(n, reason)、dss.compute.planned()
+//   校验：dss.compute.checkCost(fn, n, reason)（spend 与 plan 共用的参数校验）
 //   月结：dss.compute.settle(e)（本文件挂在 month 事件上）
 //   存档：dss.compute.saveState()、dss.compute.loadState(data)，登记为存档提供者 'compute'
 //   事件（本文件发出）：computespend { n, reason, tokens, overdraft }、computeplan { n, reason, planned, available }、overdraft { amount, day }；订阅 month
@@ -14,6 +15,8 @@
 //   - 改行为：重赋值或包裹 dss.compute.<函数>，例 dss.compute.capacity = (old => function () { return old.call(this) + 加成; })(dss.compute.capacity);（内部互调已全部经 dss.compute 查找，覆盖即生效）；
 //   - 透支的后果本棒不做：在自己的文件里 dss.on('overdraft', 处理函数) 接；月结顺序＝脚本加载顺序（本文件 50，先于 60 的按月任务）；
 //   - 读建筑字段只经 dss.build.field(type, 键)，不得读建筑的整份定义（js 写法门禁会判红）；
+//   - 一个语义只有一个入口（tests/50-compute.test.js 的邻接表逐条检查）：读建筑在 sum、容量减基础消耗在 available、读两根条在 spent 与 planned、
+//     参数校验在 checkCost、零状态在 loadState；要加新路径先改那张表；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
 // 算力单位即 token，全整数（百万量级），本文件只做整数加减比较，不做乘除。
@@ -22,10 +25,47 @@
 globalThis.dss = globalThis.dss || {};
 dss.compute = dss.compute || {};
 
-/** @type {{ spent: number, planned: number }} 两根算力条：本月已花、下月已预支。即存档值。 */
-dss.compute.state = {
-  spent: 0,
-  planned: 0,
+/**
+ * compute 存档提供者的 load，也是两根算力条的唯一初值来源（本文件载入期以 undefined 调一次）：
+ * 整个换掉 dss.compute.state { spent, planned }（本月已花、下月已预支，即存档值）。
+ * @param {{ spent?: number, planned?: number } | undefined} data undefined（新开局或存档里没有 compute）两者归 0；缺哪个键哪个按 0
+ * @returns {void}
+ */
+dss.compute.loadState = function (data) {
+  const d = data || {};
+  dss.compute.state = {
+    spent: d.spent || 0,
+    planned: d.planned || 0,
+  };
+};
+
+dss.compute.loadState(undefined);
+
+/**
+ * compute 存档提供者的 save：取两根算力条。
+ * @returns {{ spent: number, planned: number }}
+ */
+dss.compute.saveState = function () {
+  return {
+    spent: dss.compute.spent(),
+    planned: dss.compute.planned(),
+  };
+};
+
+/**
+ * 本月已花的量。
+ * @returns {number}
+ */
+dss.compute.spent = function () {
+  return dss.compute.state.spent;
+};
+
+/**
+ * 下月已预支的量（界面第二根算力条据此与 available() 画）。
+ * @returns {number}
+ */
+dss.compute.planned = function () {
+  return dss.compute.state.planned;
 };
 
 /**
@@ -69,19 +109,35 @@ dss.compute.available = function () {
 };
 
 /**
- * 本月剩余 token：max(0, capacity() - base() - spent)。只看本月已花，不扣下月已预支。
+ * 本月剩余 token：max(0, available() - spent())，即 max(0, capacity() - base() - spent)（spent 不为负）。只看本月已花，不扣下月已预支。
  * @returns {number}
  */
 dss.compute.tokens = function () {
-  return Math.max(0, dss.compute.capacity() - dss.compute.base() - dss.compute.state.spent);
+  return Math.max(0, dss.compute.available() - dss.compute.spent());
 };
 
 /**
- * 本月透支量：max(0, spent - max(0, capacity() - base()))。
+ * 本月透支量：max(0, spent() - available())，即 max(0, spent - max(0, capacity() - base()))。
  * @returns {number}
  */
 dss.compute.overdraft = function () {
-  return Math.max(0, dss.compute.state.spent - dss.compute.available());
+  return Math.max(0, dss.compute.spent() - dss.compute.available());
+};
+
+/**
+ * spend 与 plan 共用的参数校验（调用方编程错误，消息以 '[dss.compute] ' + fn 开头）。
+ * @param {string} fn 调用它的函数名，'spend' 或 'plan'，只用于报错消息
+ * @param {any} n 数量：须为正有限数，否则 throw RangeError
+ * @param {any} reason 用途标识：须为字符串，否则 throw TypeError
+ * @returns {void}
+ */
+dss.compute.checkCost = function (fn, n, reason) {
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
+    throw new RangeError('[dss.compute] ' + fn + ' 的数量须为正有限数：' + String(n));
+  }
+  if (typeof reason !== 'string') {
+    throw new TypeError('[dss.compute] ' + fn + ' 的用途须为字符串：' + String(reason));
+  }
 };
 
 /**
@@ -93,26 +149,13 @@ dss.compute.overdraft = function () {
  * @returns {boolean}
  */
 dss.compute.spend = function (n, reason) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
-    throw new RangeError('[dss.compute] spend 的数量须为正有限数：' + String(n));
-  }
-  if (typeof reason !== 'string') {
-    throw new TypeError('[dss.compute] spend 的用途须为字符串：' + String(reason));
-  }
-  if (dss.compute.state.spent + n > dss.compute.capacity()) {
+  dss.compute.checkCost('spend', n, reason);
+  if (dss.compute.spent() + n > dss.compute.capacity()) {
     return false;
   }
   dss.compute.state.spent += n;
   dss.emit('computespend', { n, reason, tokens: dss.compute.tokens(), overdraft: dss.compute.overdraft() });
   return true;
-};
-
-/**
- * 本月已花的量。
- * @returns {number}
- */
-dss.compute.spent = function () {
-  return dss.compute.state.spent;
 };
 
 /**
@@ -124,27 +167,14 @@ dss.compute.spent = function () {
  * @returns {boolean}
  */
 dss.compute.plan = function (n, reason) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
-    throw new RangeError('[dss.compute] plan 的数量须为正有限数：' + String(n));
-  }
-  if (typeof reason !== 'string') {
-    throw new TypeError('[dss.compute] plan 的用途须为字符串：' + String(reason));
-  }
+  dss.compute.checkCost('plan', n, reason);
   const available = dss.compute.available();
-  if (dss.compute.state.planned + n > available) {
+  if (dss.compute.planned() + n > available) {
     return false;
   }
   dss.compute.state.planned += n;
-  dss.emit('computeplan', { n, reason, planned: dss.compute.state.planned, available });
+  dss.emit('computeplan', { n, reason, planned: dss.compute.planned(), available });
   return true;
-};
-
-/**
- * 下月已预支的量（界面第二根算力条据此与 available() 画）。
- * @returns {number}
- */
-dss.compute.planned = function () {
-  return dss.compute.state.planned;
 };
 
 /**
@@ -158,36 +188,12 @@ dss.compute.settle = function (e) {
   if (amount > 0) {
     dss.emit('overdraft', { amount, day: e.day });
   }
-  dss.compute.state.spent = dss.compute.state.planned;
+  dss.compute.state.spent = dss.compute.planned();
   dss.compute.state.planned = 0;
 };
 
 dss.on('month', function (e) {
   dss.compute.settle(e);
 });
-
-/**
- * compute 存档提供者的 save：取两根算力条。
- * @returns {{ spent: number, planned: number }}
- */
-dss.compute.saveState = function () {
-  return {
-    spent: dss.compute.state.spent,
-    planned: dss.compute.state.planned,
-  };
-};
-
-/**
- * compute 存档提供者的 load：装回两根算力条。
- * @param {{ spent?: number, planned?: number } | undefined} data undefined（新开局或存档里没有 compute）两者归 0；缺哪个键哪个按 0
- * @returns {void}
- */
-dss.compute.loadState = function (data) {
-  const d = data || {};
-  dss.compute.state = {
-    spent: d.spent || 0,
-    planned: d.planned || 0,
-  };
-};
 
 dss.save.register('compute', { save: function () { return dss.compute.saveState(); }, load: function (data) { dss.compute.loadState(data); } });
