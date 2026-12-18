@@ -7,7 +7,7 @@
 //   下月：dss.compute.plan(n, reason)、dss.compute.planned()
 //   校验：dss.compute.checkCost(fn, n, reason)（spend 与 plan 共用的参数校验）
 //   月结：dss.compute.settle(e)（本文件挂在 month 事件上）
-//   存档：dss.compute.saveState()、dss.compute.loadState(data)，登记为存档提供者 'compute'
+//   存档：dss.compute.saveState()、dss.compute.loadState(data)（读档校验，不合用的值按 0 并告警一次，不抛）、dss.compute.loadBar(d, key)，登记为存档提供者 'compute'
 //   事件（本文件发出）：computespend { n, reason, tokens, overdraft }、computeplan { n, reason, planned, available }、overdraft { amount, day }；订阅 month
 //   cfg 键：无
 // [覆盖与扩展点] 后人怎么扩展本文件：
@@ -26,16 +26,42 @@ globalThis.dss = globalThis.dss || {};
 dss.compute = dss.compute || {};
 
 /**
+ * 读档时取一根算力条的值：没写按 0（不告警）；写了但不是非负有限数（负数、NaN、字符串等）按 0，
+ * 并经 dss.warnOnce('compute:load:' + key, …) 告警一次。
+ * @param {Record<string, any>} d 存档里的 compute 对象
+ * @param {string} key 'spent' 或 'planned'
+ * @returns {number}
+ */
+dss.compute.loadBar = function (d, key) {
+  const v = d[key];
+  if (v === undefined) {
+    return 0;
+  }
+  if (Number.isFinite(v) && v >= 0) {
+    return v;
+  }
+  dss.warnOnce('compute:load:' + key, '[dss.compute] 存档 compute.' + key + ' 不是非负有限数，按 0 读：', v);
+  return 0;
+};
+
+/**
  * compute 存档提供者的 load，也是两根算力条的唯一初值来源（本文件载入期以 undefined 调一次）：
- * 整个换掉 dss.compute.state { spent, planned }（本月已花、下月已预支，即存档值）。
- * @param {{ spent?: number, planned?: number } | undefined} data undefined（新开局或存档里没有 compute）两者归 0；缺哪个键哪个按 0
+ * 整个换掉 dss.compute.state { spent, planned }（本月已花、下月已预支，即存档值）。不抛、不发事件。
+ * @param {{ spent?: number, planned?: number } | undefined} data undefined（新开局或存档里没有 compute）两者归 0；缺哪个键哪个按 0；
+ *   不是对象（null、数、字符串）按新开局读并经 dss.warnOnce('compute:load', …) 告警一次；各键的值经 dss.compute.loadBar 校验
  * @returns {void}
  */
 dss.compute.loadState = function (data) {
-  const d = data || {};
+  let d = data;
+  if (d === undefined) {
+    d = {};
+  } else if (d === null || typeof d !== 'object') {
+    dss.warnOnce('compute:load', '[dss.compute] 存档里的 compute 不是对象，按新开局读：', data);
+    d = {};
+  }
   dss.compute.state = {
-    spent: d.spent || 0,
-    planned: d.planned || 0,
+    spent: dss.compute.loadBar(d, 'spent'),
+    planned: dss.compute.loadBar(d, 'planned'),
   };
 };
 
@@ -132,7 +158,7 @@ dss.compute.overdraft = function () {
  * @returns {void}
  */
 dss.compute.checkCost = function (fn, n, reason) {
-  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) {
+  if (!Number.isFinite(n) || n <= 0) {
     throw new RangeError('[dss.compute] ' + fn + ' 的数量须为正有限数：' + String(n));
   }
   if (typeof reason !== 'string') {
@@ -150,7 +176,7 @@ dss.compute.checkCost = function (fn, n, reason) {
  */
 dss.compute.spend = function (n, reason) {
   dss.compute.checkCost('spend', n, reason);
-  if (dss.compute.spent() + n > dss.compute.capacity()) {
+  if (!(dss.compute.spent() + n <= dss.compute.capacity())) {
     return false;
   }
   dss.compute.state.spent += n;
@@ -169,7 +195,7 @@ dss.compute.spend = function (n, reason) {
 dss.compute.plan = function (n, reason) {
   dss.compute.checkCost('plan', n, reason);
   const available = dss.compute.available();
-  if (dss.compute.planned() + n > available) {
+  if (!(dss.compute.planned() + n <= available)) {
     return false;
   }
   dss.compute.state.planned += n;

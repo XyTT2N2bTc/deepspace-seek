@@ -1,6 +1,7 @@
 // @ts-check
 // [模块职责] 块 B 算力 js/50-compute.js 的单测；载入 00-core、10-time、50-compute，dss.build 用替身（final/interfaces.md §17）。
 // [公开接口] 无（node --test 直接运行）；行为测试的 test 名＝tmp/plan/acceptance/B.feature 的 Scenario 标题；
+//   另有一个不在 B.feature 里的行为测试「读算力存档时不合用的值按 0 读且不抛」（独立审查 F3，协调者派工备注 7）；
 //   另有两个读源码的结构测试：邻接表「算力模块同一语义只走一条路径」与依赖检查「50-compute.js 只依赖核心、自身模块与建筑的三个读入口」。
 // [覆盖与扩展点] 算力行为变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
 //   给 js/50-compute.js 加新路径（新函数读写两根条、读建筑、发事件）时，先在下面的 PATHS 表里加一行或加一个入口名，否则邻接表测试判红。
@@ -59,14 +60,15 @@ const PATHS = [
 ];
 
 /**
- * 断言 fn 抛出指定名字的错误且消息带 [dss.compute] 前缀（vm 上下文里的错误类与本上下文不同，按 name 判）。
+ * 断言 fn 抛出指定名字的错误，且消息以 [dss.compute] 加出错的函数名开头（§1 第 6 条消息前缀；§6 spend/plan 的参数校验；vm 上下文里的错误类与本上下文不同，按 name 判）。
  * @param {() => any} fn
  * @param {string} name 'RangeError' 或 'TypeError'
+ * @param {string} who 消息里报的函数名：'spend' 或 'plan'
  */
-function throwsNamed(fn, name) {
+function throwsNamed(fn, name, who) {
   assert.throws(fn, (err) => {
     assert.equal(err.name, name);
-    assert.ok(String(err.message).startsWith('[dss.compute] '), String(err.message));
+    assert.ok(String(err.message).startsWith('[dss.compute] ' + who + ' '), String(err.message));
     return true;
   });
 }
@@ -200,11 +202,28 @@ test('花 token 不够时挪用基础消耗直到用尽', () => {
   assert.equal(dss.compute.spend(1, 'build'), true);
   assert.equal(dss.compute.spent(), 10);
   assert.equal(dss.compute.spend(1, 'build'), false);
-  throwsNamed(() => dss.compute.spend(0, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(-1, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(Infinity, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.spend(1), 'TypeError');
+  throwsNamed(() => dss.compute.spend(0, 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(-1, 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(Infinity, 'x'), 'RangeError', 'spend');
+  // 数量只收正有限数，非数也抛 RangeError 而不是当成够花或 0（§6 @param n；§1 第 6 条）
+  throwsNamed(() => dss.compute.spend('1', 'x'), 'RangeError', 'spend');
+  throwsNamed(() => dss.compute.spend(1), 'TypeError', 'spend');
+  // 数量与用途都错时先报数量（§6 参数表先 n 后 reason）
+  throwsNamed(() => dss.compute.spend(0), 'RangeError', 'spend');
   assert.equal(dss.compute.spent(), 10);
+
+  // computespend 事件里的剩余是扣完之后的量（不恰好是 0 的情形；§6/§15 computespend 的 tokens、overdraft）
+  const part = setup(10, 3);
+  const partGot = record(part.dss, ['computespend']);
+  assert.equal(part.dss.compute.spend(3, 'build'), true);
+  assert.deepEqual(partGot, [['computespend', { n: 3, reason: 'build', tokens: 4, overdraft: 0 }]]);
+
+  // 容量读不出数（建筑字段配错，汇总成 NaN）时拒绝，不得当成「够花」放行（§6：spent + n <= capacity() 时才扣）
+  const broken = setup(NaN, 3);
+  const none = record(broken.dss, ['computespend']);
+  assert.equal(broken.dss.compute.spend(1, 'build'), false);
+  assert.equal(broken.dss.compute.spent(), 0);
+  assert.equal(none.length, 0);
 });
 
 test('预支下月算力且预支超过下月可用被拒', () => {
@@ -221,13 +240,15 @@ test('预支下月算力且预支超过下月可用被拒', () => {
   assert.equal(got.length, 1);
   assert.equal(dss.compute.plan(2, 'job'), true);
   assert.equal(dss.compute.planned(), 7);
+  // computeplan 事件里的 planned 是记下之后的累计量，不是这一笔（§6/§15 computeplan）
+  assert.deepEqual(got[1], ['computeplan', { n: 2, reason: 'job', planned: 7, available: 7 }]);
   assert.equal(dss.compute.plan(1, 'job'), false);
   assert.equal(dss.compute.spend(5, 'build'), true);
   assert.equal(dss.compute.spent(), 7);
   assert.equal(dss.compute.planned(), 7);
-  throwsNamed(() => dss.compute.plan(0, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.plan(-1, 'x'), 'RangeError');
-  throwsNamed(() => dss.compute.plan(1), 'TypeError');
+  throwsNamed(() => dss.compute.plan(0, 'x'), 'RangeError', 'plan');
+  throwsNamed(() => dss.compute.plan(-1, 'x'), 'RangeError', 'plan');
+  throwsNamed(() => dss.compute.plan(1), 'TypeError', 'plan');
   assert.equal(dss.compute.planned(), 7);
 
   const zero = setup(3, 3);
@@ -237,6 +258,13 @@ test('预支下月算力且预支超过下月可用被拒', () => {
   zero.stub.rows[1].fields.load = 9;
   assert.equal(zero.dss.compute.plan(1, 'job'), false);
   assert.deepEqual(stub.badFieldReads, []);
+
+  // 下月可用读不出数（建筑字段配错，汇总成 NaN）时拒绝，不得当成「够用」放行（§6：planned + n <= 下月可用 时才记）
+  const broken = setup(NaN, 3);
+  const none = record(broken.dss, ['computeplan']);
+  assert.equal(broken.dss.compute.plan(1, 'job'), false);
+  assert.equal(broken.dss.compute.planned(), 0);
+  assert.equal(none.length, 0);
 });
 
 test('月初先发透支事件再把预支转为本月已花', () => {
@@ -278,6 +306,13 @@ test('月初先发透支事件再把预支转为本月已花', () => {
   assert.deepEqual(seen[1], { payload: { amount: 5, day: 120 }, spent: 7, planned: 0 });
   assert.equal(dss.compute.spent(), 0);
   assert.equal(logs.error.length, 0);
+
+  // 月结做不成（建筑模块没载入，读不到容量）时不得装作结过：钩子不吞错，由 emit 记一条错误（§1 第 6 条第三档），两根条原样不动；保留判断「未载 D 时 capacity/base 抛 TypeError」经独立审查接受（review-b §6 第 4 条）
+  const lone = load(['00-core', '10-time', '50-compute']);
+  lone.dss.save.get('compute').load({ spent: 1, planned: 2 });
+  lone.dss.emit('month', { day: 30, year: 2401, month: 2 });
+  assert.equal(lone.logs.error.length, 1);
+  assert.deepEqual(plain(lone.dss.save.get('compute').save()), { spent: 1, planned: 2 });
 });
 
 test('算力存档存本月已花与下月已预支', () => {
@@ -301,6 +336,43 @@ test('算力存档存本月已花与下月已预支', () => {
   // 存档提供者按登记顺序读写：time 先于 compute
   const ids = plain(b.dss.save.ids());
   assert.ok(ids.indexOf('time') >= 0 && ids.indexOf('time') < ids.indexOf('compute'));
+  // 合用的存档（含缺键、两根条为 0）读入不告警
+  provider.load({ spent: 0, planned: 0 });
+  provider.load({});
+  assert.equal(b.logs.warn.length, 0);
+});
+
+// 防的真实失败：独立审查 F3（compute 读档把负数、字符串原样收下：spent 为 -5 时凭空多出 5 点算力，spent 为 '5' 时 spend 变成字符串拼接；
+// 协调者派工备注 7：畸形存档设防并 warnOnce，不抛）。
+test('读算力存档时不合用的值按 0 读且不抛', () => {
+  for (const bad of [-5, '5', NaN, Infinity, null, true]) {
+    const { dss, logs } = setup(10, 3);
+    const provider = dss.save.get('compute');
+    provider.load({ spent: bad, planned: 2 });
+    assert.deepEqual(plain(provider.save()), { spent: 0, planned: 2 }, String(bad));
+    assert.equal(dss.compute.tokens(), 7, String(bad));
+    assert.deepEqual(Object.keys(dss.warnedKeys), ['compute:load:spent'], String(bad));
+    provider.load({ spent: 3, planned: bad });
+    assert.deepEqual(plain(provider.save()), { spent: 3, planned: 0 }, String(bad));
+    assert.deepEqual(Object.keys(dss.warnedKeys).sort(), ['compute:load:planned', 'compute:load:spent'], String(bad));
+    // 同一个键只告警一次，消息带模块前缀
+    provider.load({ spent: bad, planned: bad });
+    assert.equal(logs.warn.length, 2, String(bad));
+    assert.ok(logs.warn.every((w) => String(w[0]).startsWith('[dss.compute] ')), String(logs.warn[0][0]));
+    // 读完照常能花
+    assert.equal(dss.compute.spend(10, 'build'), true, String(bad));
+    assert.equal(dss.compute.spent(), 10, String(bad));
+  }
+  // 整份 compute 不是对象：按新开局读，告警一次
+  for (const data of [null, 7, 'x']) {
+    const { dss, logs } = setup(10, 3);
+    const provider = dss.save.get('compute');
+    provider.load({ spent: 4, planned: 6 });
+    provider.load(data);
+    assert.deepEqual(plain(provider.save()), { spent: 0, planned: 0 }, String(data));
+    assert.deepEqual(Object.keys(dss.warnedKeys), ['compute:load'], String(data));
+    assert.equal(logs.warn.length, 1, String(data));
+  }
 });
 
 test('算力模块同一语义只走一条路径', () => {
@@ -330,6 +402,6 @@ test('50-compute.js 只依赖核心、自身模块与建筑的三个读入口', 
       usedBuild.add(m[1]);
     }
   }
-  assert.deepEqual(Array.from(used).sort(), ['build', 'compute', 'emit', 'on', 'save']);
+  assert.deepEqual(Array.from(used).sort(), ['build', 'compute', 'emit', 'on', 'save', 'warnOnce']);
   assert.deepEqual(Array.from(usedBuild).sort(), ['field', 'isWorking', 'list']);
 });
