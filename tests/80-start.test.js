@@ -1416,3 +1416,127 @@ test('开局存档往返后状态一致', (t) => {
   advanceTo(d2, 90);
   assert.equal(d2.grid.get('station_core', 14, 4, 'building'), null);
 });
+
+// —— 邻接表（语义 → 唯一入口）——
+// 本块两份文件里「同一语义只走一条路径」的清单，由下面的测试按源文本判；它不对应 G.feature 的场景。
+// 改了路径要同批改表：表里有而源文件没有、源文件有而表里没有，都会红。
+// 本文件只判上面那条标记行之前的部分，所以表里的写法与反例行不会被算进去。
+const TABLE_MARK = '// —— 邻接表（语义 → 唯一入口）——';
+const SELF = path.join(ROOT, 'tests', '80-start.test.js');
+
+/** js/80-start.js 调用的全部 dss 入口（出边）：载入期 9 个，newgame 处理函数里 5 个；该文件文首 [公开接口] 列的就是这 14 个。 */
+const START_CALLS = [
+  'dss.place.register',
+  'dss.place.surfaceCount',
+  'dss.floor.register',
+  'dss.area.register',
+  'dss.tag.register',
+  'dss.item.register',
+  'dss.recipe.register',
+  'dss.build.extend',
+  'dss.on',
+  'dss.build.place',
+  'dss.wormhole.coreOf',
+  'dss.build.container',
+  'dss.item.add',
+  'dss.avatar.teleport',
+];
+
+/**
+ * 单一入口表，一行一个语义：[文件, 语义, 入口, 底层写法, 绕过入口的反例行]。
+ * 底层写法在该文件的代码行里只许出现一次，而且这一次要落在入口里；反例行拼到源文本后必须被报出。
+ * 入口是顶层函数名、顶层全大写常量名，或 newgame 处理函数里「const 名 = function」的名。
+ * @type {Array<[string, string, string, RegExp, string]>}
+ */
+const SINGLE_ENTRY = [
+  [START, '开局放一座建筑', 'put', /dss\.build\.place\(/, '  dss.build.place(\'station_core\', \'solar_panel\', 0, 20, { free: true });'],
+  [START, '开局报错', 'fail', /console\.error\(/, '  console.error(\'[dss.start] 另写的报错\');'],
+  [SELF, '跳过场景', 'lacks', /\bt\.skip\(/, '  t.skip(\'未运行：另写的跳过\');'],
+  [SELF, '载入全部真实脚本', 'fresh', /\bload\(FILES\b/, '  const h = load(FILES, {});'],
+  [SELF, '发新开局', 'newGame', /\.emit\('newgame'/, '  dss.emit(\'newgame\', {});'],
+  [SELF, '读本块源文本', 'startLines', /readFileSync\(START\b/, '  const text = fs.readFileSync(START, \'utf8\');'],
+  [SELF, '读文件头的档位声明', 'tiers', /'\/\/ \[本棒未写的档\]'/, '  const mine = \'// [本棒未写的档]\';'],
+  [SELF, '取区块核心的容器', 'coreBox', /\.build\.container\(/, '  const box = dss.build.container(c);'],
+  [SELF, '数核心里的物品', 'have', /\.item\.count\(/, '  const n = dss.item.count(box, \'ore\');'],
+  [SELF, '往核心放物品', 'setHave', /\.item\.add\(/, '  dss.item.add(box, \'ore\', 4);'],
+  [SELF, '从核心取物品', 'setHave', /\.item\.remove\(/, '  dss.item.remove(box, \'ore\', 4);'],
+  [SELF, '读机器当前的作业', 'jobOf', /\.obj\.job\)/, '  const job = plain(dss.build.get(m).obj.job);'],
+  [SELF, '读建筑字段', 'field', /\.build\.field\(/, '  const w = dss.build.field(\'refinery\', \'w\');'],
+  [SELF, '算下个月第 1 天', 'nextMonth', /\/ dss\.cfg\.daysPerMonth\b/, '  const month = Math.floor(dss.time.day / dss.cfg.daysPerMonth);'],
+  [SELF, '推进到指定的一天', 'advanceTo', /- \w+\.time\.day\b/, '  dss.time.advance(end - dss.time.day);'],
+  [SELF, '算计时作业的实际天数', 'timerDays', /\.build\.distanceFactor\(/, '  const E = Math.ceil(3 * dss.build.distanceFactor(\'station_core\', 0, 20));'],
+  [SELF, '免费放置的选项', 'FREE', /free: true/, '  const free = { free: true };'],
+  [SELF, '免费放一座并要求放成', 'putFree', /FREE\)\.ok\b/, '  assert.equal(dss.build.place(\'station_core\', \'refinery\', 0, 20, FREE).ok, true);'],
+  [SELF, '列岩石行星的地表区块', 'surface', /zone: 'surface' \}\)/, '  const ids = dss.place.list({ kind: \'block\', parent: \'rock_planet\', zone: \'surface\' });'],
+  [SELF, '找中央空位', 'spot', /\.grid\.canPlace\(/, '  const free = dss.grid.canPlace(\'station_core\', 14, 14, 2, 2);'],
+  [SELF, '筛事件', 'fired', /\be\.name ===/, '  const n = events.filter((e) => e.name === \'jobdone\').length;'],
+];
+
+/** 代码行：整行注释变成空串、行尾的 // 说明去掉，行号不变。 */
+function codeLines(lines) {
+  return lines.map((l) => (/^\s*(\/\/|\/\*\*|\*)/.test(l) ? '' : l.replace(/\s+\/\/ .*$/, '')));
+}
+
+/** 第 i 行落在哪个入口里：往上找最近的一条入口声明（写法见 SINGLE_ENTRY 的说明），找不到返回空串。 */
+function ownerOf(lines, i) {
+  for (let j = i; j >= 0; j -= 1) {
+    const m = lines[j].match(/^function ([\w$]+)\(|^const ([A-Z_]+) = |^ {2}const ([\w$]+) = function \(/);
+    if (m) {
+      return m[1] || m[2] || m[3];
+    }
+  }
+  return '';
+}
+
+/**
+ * 判单一入口表的一行。
+ * @param {string[]} lines 代码行
+ * @param {string} entry 入口名
+ * @param {RegExp} raw 底层写法
+ * @returns {string[]} 问题清单，空＝合规
+ */
+function entryIssues(lines, entry, raw) {
+  const hits = [];
+  lines.forEach((l, i) => {
+    if (raw.test(l)) {
+      hits.push(i);
+    }
+  });
+  if (hits.length !== 1) {
+    return ['底层写法 ' + raw + ' 出现 ' + hits.length + ' 次（第 ' + hits.map((i) => i + 1).join('、') + ' 行），应恰好 1 次、在入口 ' + entry + ' 里'];
+  }
+  const owner = ownerOf(lines, hits[0]);
+  return owner === entry ? [] : ['底层写法 ' + raw + ' 在第 ' + (hits[0] + 1) + ' 行，落在 ' + (owner || '（无）') + ' 里，不在入口 ' + entry + ' 里'];
+}
+
+/** 代码行里调用的全部 dss 入口，去重排序。 */
+function dssCalls(lines) {
+  return Array.from(new Set(lines.join('\n').match(/\bdss(?:\.[A-Za-z_$][\w$]*)+(?=\()/g) || [])).sort();
+}
+
+test('邻接表与源文件一致且每个语义只有一条路径', () => {
+  const selfLines = fs.readFileSync(SELF, 'utf8').split('\n');
+  assert.equal(selfLines.filter((l) => l === TABLE_MARK).length, 1, '邻接表的标记行须恰有一条');
+  const code = new Map([
+    [START, codeLines(startLines())],
+    [SELF, codeLines(selfLines.slice(0, selfLines.indexOf(TABLE_MARK)))],
+  ]);
+
+  // 出边：js/80-start.js 实际调用的 dss 入口与表一致，多一个少一个都报。
+  const start = code.get(START);
+  const calls = START_CALLS.slice().sort();
+  assert.deepEqual(dssCalls(start), calls, 'js/80-start.js 调用的 dss 入口与 START_CALLS 不一致');
+  assert.notDeepEqual(dssCalls(start.concat(['dss.build.register(\'x_mill\', {'])), calls, '反例未被报出：多调一个入口');
+  assert.notDeepEqual(dssCalls(start.filter((l) => !l.includes('dss.avatar.teleport('))), calls, '反例未被报出：少调一个入口');
+
+  // 单一入口：逐行判，并用各行自带的反例证明绕过入口会被报出。
+  assert.equal(new Set(SINGLE_ENTRY.map((row) => row[0] + ' ' + row[1])).size, SINGLE_ENTRY.length, '表里一个语义只许一行');
+  for (const [file, what, entry, raw, bypass] of SINGLE_ENTRY) {
+    const lines = code.get(file);
+    assert.deepEqual(entryIssues(lines, entry, raw), [], what);
+    assert.equal(raw.test(bypass), true, '反例行应含底层写法：' + what);
+    assert.equal(entryIssues(lines.concat([bypass]), entry, raw).length, 1, '反例未被报出（绕过入口）：' + what);
+  }
+  assert.equal(entryIssues(['function other(t) {', '  t.skip(\'x\');', '}'], 'lacks', /\bt\.skip\(/).length, 1, '反例未被报出：底层写法不在入口里');
+  assert.deepEqual(entryIssues(['function lacks(t) {', '  // t.skip(\'注释里的不算\')', '  t.skip(\'x\');', '}'].map((l, i, all) => codeLines(all)[i]), 'lacks', /\bt\.skip\(/), [], '正例误报');
+});
