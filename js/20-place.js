@@ -6,6 +6,7 @@
 //   dss.place.world（运行期世界树，即存档树的 world）、dss.place.path(id)、dss.place.node(id)、dss.place.touch(id)、dss.place.state(id)
 //   dss.place.reveal(id)、dss.place.open(id)、dss.place.close(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
 //   dss.place.kinds、dss.place.states、dss.place.zones（合法枚举值）
+//   dss.place.table、dss.floor.table、dss.area.table（三张登记表本体，register/get/has/ids/set 经它读写）、dss.place.tagsTrail（dss.place.tags 逐级向上时的在途 id，防 parent 成环）
 //   单一入口（同一语义只走这里，tests/20-place.test.js 的邻接表门禁逐条核对）：
 //     dss.place.need(id, caller, kind)（地点须已登记、须为某 kind）、dss.place.setState(id, to)（写状态并发 placestate）、
 //     dss.place.isRecord(v)（普通对象判定）、dss.place.isTagList(v)（字符串数组判定）、dss.floor.checkRef(floor, where)（floor 写法校验）、
@@ -129,7 +130,7 @@ dss.area.table = dss.area.table || dss.registry('area', {}, { onSet: function ()
  *   仅 block：zone 缺省 'surface'；w、h 不写则运行期按 zone 取 dss.cfg 的缺省尺寸；floor 整块先铺的地板种类，缺省 'plain'，null＝先不铺（只有区域铺到的格子有地板）。
  *   允许任意附加字段。
  * @returns {any} 存入的定义
- * kind、state、zone 不是合法值，tags 不是字符串数组，floor 既不是字符串也不是 null：throw TypeError。
+ * kind、state、zone 不是合法值，tags 不是字符串数组，floor 既不是字符串也不是 null，天体的 size 或区块的 w、h 写了却不是正整数：throw TypeError。
  */
 dss.place.register = function (id, def) {
   if (!dss.place.isRecord(def)) {
@@ -143,6 +144,12 @@ dss.place.register = function (id, def) {
   }
   if (def.tags !== undefined && !dss.place.isTagList(def.tags)) {
     throw new TypeError('[dss.place] tags 须为字符串数组：' + String(id));
+  }
+  const counts = def.kind === 'body' ? ['size'] : (def.kind === 'block' ? ['w', 'h'] : []);
+  for (const k of counts) {
+    if (def[k] !== undefined && !(Number.isInteger(def[k]) && def[k] > 0)) {
+      throw new TypeError('[dss.place] ' + k + ' 须为正整数：' + String(id));
+    }
   }
   const d = { ...def };
   if (def.kind === 'body' && def.size === undefined) {
@@ -223,21 +230,35 @@ dss.place.surfaceCount = function (body) {
   return def.size * dss.cfg.blocksPerSize;
 };
 
+/** @type {string[]} dss.place.tags 正在逐级向上取上级标签的地点 id（防 parent 成环）；每次调用结束（含抛错）即退回原样，不存档 */
+dss.place.tagsTrail = [];
+
 /**
  * 地点的生效标签：定义写了 tags 键就返回它的拷贝；没写则逐级取上级的生效标签；到顶或上级未登记为 []。
  * 取「替换」不取「合并」：下级写了就不再并上上级的。派生值，不存档。
  * @param {string} id 未登记 throw Error
  * @returns {string[]}
+ * 逐级向上时 parent 成环（登记不检查上级，写错了才会有）：throw Error。
  */
 dss.place.tags = function (id) {
   const def = dss.place.need(id, 'dss.place.tags');
   if (Array.isArray(def.tags)) {
     return def.tags.slice();
   }
-  if (typeof def.parent === 'string' && dss.place.has(def.parent)) {
-    return dss.place.tags(def.parent);
+  if (typeof def.parent !== 'string' || !dss.place.has(def.parent)) {
+    return [];
   }
-  return [];
+  const trail = dss.place.tagsTrail;
+  if (trail.includes(id)) {
+    throw new Error('[dss.place] tags 逐级取上级时 parent 成环：' + trail.concat(id).join(' → '));
+  }
+  trail.push(id);
+  try {
+    // 仍经 dss.place.tags 查找上级：后人包裹本函数时，下级沿用到的也是包裹后的结果
+    return dss.place.tags(def.parent);
+  } finally {
+    trail.pop();
+  }
 };
 
 // —— 地板种类（final/interfaces.md §7.1）——
@@ -553,13 +574,13 @@ dss.place.reveal = function (id) {
 
 /**
  * [P0] 开区块的状态转换：available → open。只由 D 在虫洞核心建成时调用（dss.build.finish），本函数不收费。
- * 守不变量（已开的区块恰有一座虫洞核心）：state 不是 'available' 或 dss.wormhole.coreOf(id) 为 null 时返回 false、什么都不变。
+ * 守不变量（已开的区块恰有一座虫洞核心）：state 不是 'available' 或 dss.wormhole.coreOf(id) 为 null（给不出核心，含 undefined）时返回 false、什么都不变。
  * 成功：touch，state 置 'open'，先发 placestate { id, from: 'available', to: 'open' }，再发 placeopen { id }。
  * @param {string} id 未登记 throw Error
  * @returns {boolean}
  */
 dss.place.open = function (id) {
-  if (dss.place.state(id) !== 'available' || dss.wormhole.coreOf(id) === null) {
+  if (dss.place.state(id) !== 'available' || !dss.wormhole.coreOf(id)) {
     return false;
   }
   dss.place.setState(id, 'open');
@@ -601,7 +622,7 @@ dss.place.serialize = function () {
 
 /**
  * 检查一棵（子）树里各区块的存档层矩阵是否与登记尺寸一致（h 行 w 列）；不一致的每个区块每层 console.warn 一次，不修补。
- * 未登记的地点跳过（节点留着不动）。
+ * 未登记的地点跳过（节点留着不动）。未登记的层（如登记行被包掉）矩阵原样保留、不读也不查尺寸，经 dss.layer.known 按 layer:<id> 告警一次（final/interfaces.md §1 第 11 条）。
  * @param {{ children?: Record<string, any> }} node 世界树根或任一节点
  * @returns {void}
  */
@@ -615,6 +636,9 @@ dss.place.checkLayers = function (node) {
     if (def && def.kind === 'block' && child.layers) {
       const size = dss.grid.size(id);
       for (const layer of Object.keys(child.layers)) {
+        if (!dss.layer.known(layer)) {
+          continue;
+        }
         const m = child.layers[layer];
         const fits = Array.isArray(m) && m.length === size.h && m.every((row) => Array.isArray(row) && row.length === size.w);
         if (!fits) {

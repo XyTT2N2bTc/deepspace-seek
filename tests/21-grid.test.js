@@ -113,10 +113,13 @@ describe('@P0', () => {
     assert.equal(dss.tag.has('floor'), true);
     assert.equal(dss.tag.has('building'), true);
     assert.throws(() => dss.layer.register('pipe', { generated: false }), { name: 'TypeError' });
+    assert.throws(() => dss.layer.register('pipe', { tag: '' }), { name: 'TypeError' });
     assert.equal(dss.layer.has('pipe'), false);
     dss.layer.register('pipe', { tag: 'pipe' });
     assert.equal(dss.layer.ids().at(-1), 'pipe');
     assert.equal(dss.layer.get('pipe').generated, false);
+    dss.layer.set('pipe', 'tag', 'building');
+    assert.equal(dss.layer.get('pipe').tag, 'building');
   });
 
   test('地板层的格子标签取地板种类声明的否则逐级缺省', () => {
@@ -240,6 +243,19 @@ describe('@P0', () => {
     g.put('stn', 0, 0, 1, 1, obj2);
     assert.equal(dss.place.node('stn').layers.building[0][0], obj2);
     assert.equal(g.distance(0, 0, 3, 4), 5);
+    assert.equal(g.distance(1, 1, 1, 1), 0);
+    // 加固（吞错误排查；interfaces.md §4 规则 4「矩阵形状永不改变、不修补」）：存档里的层矩阵比登记尺寸小（缺行或某行短）时 put 抛 [dss.grid] 的 Error，一格都不写
+    const w = dss.place.serialize();
+    const rows = w.children.sec.children.sys.children.planet.children.blk.layers.building;
+    rows[1] = [null];
+    dss.place.deserialize(w);
+    assert.throws(() => g.put('blk', 3, 0, 1, 3, st('relay')), { name: 'Error', message: /^\[dss\.grid\]/ });
+    assert.equal(g.get('blk', 3, 0), null);
+    assert.deepEqual(plain(dss.place.node('blk').layers.building[1]), [null]);
+    rows.length = 1;
+    dss.place.deserialize(w);
+    assert.throws(() => g.put('blk', 0, 2, 1, 1, st('relay')), { name: 'Error', message: /^\[dss\.grid\]/ });
+    assert.equal(dss.place.node('blk').layers.building.length, 1);
   });
 
   test('占地检查只管越界、没有地板与同层的层标签', () => {
@@ -279,6 +295,8 @@ describe('@P0', () => {
     assert.equal(other.dss.tag.has('building'), false);
     other.dss.grid.put('blk', 1, 0, 2, 2, st('relay'));
     assert.equal(other.dss.grid.canPlace('blk', 0, 0, 2, 1), true);
+    assert.equal(other.dss.grid.canPlace('stn', 4, 4, 1, 1), false);
+    assert.equal(other.dss.grid.canPlace('blk', 4, 0, 1, 1), false);
     assert.equal(other.logs.warn.length, 1);
     assert.equal(count(other.logs.warn, 'building'), 1);
   });

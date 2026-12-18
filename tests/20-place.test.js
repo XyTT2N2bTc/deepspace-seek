@@ -94,6 +94,26 @@ describe('@P0', () => {
     assert.equal(p.get('stn').floor, null);
     assert.equal(p.get('hid').state, 'hidden');
     assert.equal(p.get('orb').state, 'hidden');
+    // 加固（独立审查 F3；interfaces.md §7.1「size 正整数」「w、h 宽高」、§1 第 6 条）：天体的 size、区块的 w、h 须为正整数，否则 TypeError 且不进表
+    for (const bad of [0, -1, 1.25, '3', null, NaN]) {
+      assert.throws(() => p.register('x_size', { kind: 'body', parent: 'sys', size: bad }), { name: 'TypeError', message: /^\[dss\.place\]/ }, 'size ' + String(bad));
+      assert.throws(() => p.register('x_w', { kind: 'block', parent: 'planet', w: bad, h: 2 }), { name: 'TypeError', message: /^\[dss\.place\]/ }, 'w ' + String(bad));
+      assert.throws(() => p.register('x_h', { kind: 'block', parent: 'planet', w: 2, h: bad }), { name: 'TypeError', message: /^\[dss\.place\]/ }, 'h ' + String(bad));
+    }
+    for (const id of ['x_size', 'x_w', 'x_h']) {
+      assert.equal(p.has(id), false, id);
+    }
+    p.register('x_one', { kind: 'block', parent: 'planet', w: 1, h: 1 });
+    assert.deepEqual(plain(dss.grid.size('x_one')), { w: 1, h: 1 });
+    assert.equal(p.register('x_body', { kind: 'body', parent: 'sys', size: 1 }).size, 1);
+    // 加固（清洁者 U4；interfaces.md §7.1 tags 为 string[]、state 三值、§1 第 6 条）：校验拒绝须是本模块前缀的 TypeError 且不进表
+    assert.throws(() => p.register('x_tags', { kind: 'sector', parent: null, tags: 'vacuum' }), { name: 'TypeError', message: /^\[dss\.place\]/ });
+    assert.throws(() => p.register('x_tags', { kind: 'sector', parent: null, tags: ['vacuum', 1] }), { name: 'TypeError', message: /^\[dss\.place\]/ });
+    assert.throws(() => p.register('x_state', { kind: 'sector', parent: null, state: 'closed' }), { name: 'TypeError', message: /^\[dss\.place\]/ });
+    assert.throws(() => dss.floor.register('x_floor', { tags: [null] }), { name: 'TypeError', message: /^\[dss\.floor\]/ });
+    assert.equal(p.has('x_tags'), false);
+    assert.equal(p.has('x_state'), false);
+    assert.equal(dss.floor.has('x_floor'), false);
   });
 
   test('区块未写尺寸时按 zone 取 cfg 缺省', () => {
@@ -128,6 +148,17 @@ describe('@P0', () => {
     p.tags('blk').push('powered');
     assert.deepEqual(plain(p.tags('blk')), ['vacuum', 'rock']);
     assert.throws(() => p.tags('nope'), { name: 'Error' });
+    // 加固（独立审查 F5；interfaces.md §1 第 6 条）：parent 成环时抛带 [dss.place] 前缀的 Error，不是栈溢出（RangeError）
+    p.register('loop_a', { kind: 'block', parent: 'loop_b' });
+    p.register('loop_b', { kind: 'block', parent: 'loop_a' });
+    p.register('loop_self', { kind: 'block', parent: 'loop_self' });
+    for (const id of ['loop_a', 'loop_b', 'loop_self']) {
+      assert.throws(() => p.tags(id), { name: 'Error', message: /^\[dss\.place\]/ }, id);
+    }
+    assert.deepEqual(plain(p.tags('blk')), ['vacuum', 'rock']);
+    // 抛错后不留残余：环上有人写了 tags，环就断了
+    p.register('loop_b', { kind: 'block', parent: 'loop_a', tags: ['rock'] });
+    assert.deepEqual(plain(p.tags('loop_a')), ['rock']);
   });
 
   test('天体地表区块数按尺寸推出', () => {
@@ -164,6 +195,8 @@ describe('@P0', () => {
     assert.throws(() => p.ground('planet'), { name: 'TypeError' });
     assert.equal(p.ground('stn'), p.ground('stn'));
     dss.area.register('dk2', { block: 'stn', x: 3, y: 5, w: 1, h: 1, floor: 'deck' });
+    assert.equal(dss.area.has('dk2'), true);
+    assert.equal(dss.area.has('unregistered'), false);
     dss.area.register('hole', { block: 'stn', x: 0, y: 0, w: 1, h: 1, floor: null });
     assert.equal(p.ground('stn').floor[5][3], 'deck');
     assert.equal(p.ground('stn').floor[0][0], null);
@@ -174,7 +207,12 @@ describe('@P0', () => {
     assert.equal(p.ground('stn').floor[5][3], 'void2');
     const beforePlace = p.ground('stn');
     p.set('stn', 'name', '站');
+    assert.equal(p.get('stn').name, '站');
     assert.notEqual(p.ground('stn'), beforePlace);
+    const beforeFloor = p.ground('stn');
+    dss.floor.set('deck', 'tags', ['powered']);
+    assert.deepEqual(plain(dss.floor.get('deck').tags), ['powered']);
+    assert.notEqual(p.ground('stn'), beforeFloor);
     assert.throws(() => dss.area.register('a_bad', { block: 'stn', x: 0, y: 0, w: 1, h: 1, floor: 3 }), { name: 'TypeError' });
     dss.area.register('a_big', { block: 'stn', x: 5, y: 5, w: 2, h: 2, floor: 'deck' });
     assert.throws(() => p.generate('stn'), { name: 'RangeError' });
@@ -260,6 +298,14 @@ describe('@P0', () => {
     assert.equal(p.state('blk'), 'available');
     assert.deepEqual(events, []);
     assert.equal(p.node('blk'), undefined);
+    // 加固（假成功排查；interfaces.md §4 规则 7 区块不变量）：coreOf 给不出核心（undefined）也不算有核心
+    const coreOf = dss.wormhole.coreOf;
+    dss.wormhole.coreOf = () => undefined;
+    assert.equal(p.open('blk'), false);
+    assert.equal(p.state('blk'), 'available');
+    assert.deepEqual(events, []);
+    dss.wormhole.coreOf = coreOf;
+    assert.throws(() => p.open('nope'), { name: 'Error', message: /^\[dss\.place\]/ });
     cores.blk = { block: 'blk', x: 0, y: 0 };
     assert.equal(p.open('blk'), true);
     assert.equal(p.state('blk'), 'open');
@@ -293,6 +339,18 @@ describe('@P0', () => {
     assert.equal(logs.warn.length, 1);
     assert.ok(has(logs.warn[0], 'blk'));
     assert.equal(p.node('blk').layers.building.length, 2);
+    // 加固（独立审查 F1；interfaces.md §1 第 11 条「层未登记」）：存档里未登记的层原样保留、不参与尺寸检查，按 layer:<id> 只告警一次
+    const saved = w.children.sec.children.sys.children.planet.children.blk;
+    saved.layers.pipe_gone = [[st('relay')]];
+    p.deserialize(w);
+    p.deserialize(w);
+    assert.equal(logs.warn.filter((e) => has(e, 'pipe_gone')).length, 1);
+    assert.equal(logs.warn.filter((e) => has(e, 'blk building')).length, 3);
+    assert.deepEqual(plain(p.node('blk').layers.pipe_gone), [[st('relay')]]);
+    assert.deepEqual(plain(p.serialize().children.sec.children.sys.children.planet.children.blk.layers.pipe_gone), [[st('relay')]]);
+    assert.throws(() => p.deserialize(5), { name: 'TypeError', message: /^\[dss\.place\]/ });
+    assert.throws(() => p.deserialize([]), { name: 'TypeError', message: /^\[dss\.place\]/ });
+    assert.deepEqual(plain(p.node('blk').layers.pipe_gone), [[st('relay')]]);
     p.deserialize(undefined);
     assert.deepEqual(plain(p.serialize()), { children: {} });
     assert.equal(p.node('blk'), undefined);
@@ -478,6 +536,13 @@ const EDGES = [
     callers: ['dss.avatar.teleport', 'dss.avatar.move', 'dss.avatar.onBlockRemove'],
     raw: /emit\('avatarmove'/,
     probe: "dss.emit('avatarmove', { block, x, y, teleport: true });",
+  },
+  {
+    what: '未登记的层当作不存在并告警一次',
+    entry: 'dss.layer.known',
+    callers: ['dss.layer.match', 'dss.place.checkLayers'],
+    raw: /warnOnce\('layer:'/,
+    probe: "dss.warnOnce('layer:' + id, '层未登记');",
   },
 ];
 
