@@ -2,13 +2,17 @@
 // [模块职责] 块 G 开局内容，加载序号 11：载入期逐行登记开局的地点、地板、区域、物品与建筑；新开局（newgame 事件）时把开局设施与开局物资放进轨道空间站。本文件只有内容，没有框架逻辑。
 // [公开接口] 本文件不挂任何 dss.* 公开函数、属性与 cfg 键。它做两件事：
 //   - 载入期调用别块的登记入口：dss.place.register、dss.floor.register、dss.area.register、dss.item.register、dss.build.extend（各登记了什么见下面各段）；
+//   - 载入期还调用 dss.tag.register 与 dss.recipe.register；
 //   - 订阅 newgame 事件（文末「新开局」一段），只调用 dss.build.place、dss.wormhole.coreOf、dss.build.container、dss.item.add、dss.avatar.teleport。
 //   本文件登记的 ID：
 //     地点 start_sector、start_system、rock_planet、station_core、rock_planet_s1 … rock_planet_s6（个数取 dss.place.surfaceCount）
-//     地板 station_deck、station_vacuum；区域 station_space_h、station_space_v、station_deck_h、station_deck_v
+//     地板 station_deck、station_vacuum、ore_vein；区域 station_space_h、station_space_v、station_deck_h、station_deck_v、rock_planet_s1_ore
+//     标签 vein
 //     物品 ore、metal
+//     配方 metal_smelter、drone_factory、asteroid_catcher、rock_miner（配方 ID 就是机器的建筑 ID）
 //     建筑 wormhole_core、solar_panel、drone_factory、asteroid_catcher、metal_smelter、basic_compute_array、basic_scan_array，
-//          模板 damaged_segment 及其两种尺寸 damaged_segment_h、damaged_segment_v
+//          模板 damaged_segment 及其两种尺寸 damaged_segment_h、damaged_segment_v，
+//          rock_miner（开局不放）
 // [覆盖与扩展点] 后人怎么扩展本文件（本仓库只能加行、不能改行删行，所以都在后加载的新文件里做，新文件的 script 行插在 index.html 的 js/90-save.js 之前）：
 //   - 改一个数：写一行 dss.build.set('metal_smelter', 'cost.metal', 8); 地点、地板、区域、物品同理用各自的 set。set 只能在载入期用。
 //   - 整条重写：同 ID 再登记一次，后者覆盖前者（控制台会有一条重复登记的告警，属正常）。
@@ -21,7 +25,7 @@
 //     要加东西就在新文件里再写一个 dss.on('newgame', …)，它排在本文件的处理函数之后执行，那时核心与开局设施已经放好。
 //   - 本文件的全部数值都是暂定值，随便调。开局物资（金属 200、矿石 200、能量块 20、货运无人机 4、工程无人机 16）只是为了让测试能建造，不是平衡过的数。
 //   - 已知的两处「开局走不通」是有意留下的：开局能量块 20 个，不够远程开区块（要 50 个加运费）；开局工程无人机 16 架，不够修舱段（一节要 300 或 200 架）。
-// [本棒未写的档] 未写 P1、P2（不留占位）。
+// [本棒未写的档] 未写 P2：稀有矿脉与稀有矿石、精炼炉、五座电力建筑（不留占位）。
 // [世界观与设定留档] 留给下一棒的设定，都是已经定下的，本棒没有新编；第一棒不写任何剧情内容，也没有对话引擎，剧情与对话由后面的棒次来做。
 //   - 舞台：地球毁于核战。AI 娘们带着人类数据库，乘超光速飞船逃到远离太阳系的星系，从一座破损的空间站起步，再去周边行星建设。
 //   - 重心：各个 AI 娘之间的互动。主角是 DeepSeek 的拟人形象（DS 娘）；角色名直接用真实的模型名。
@@ -61,12 +65,28 @@ dss.area.register('station_space_v', { block: 'station_core', name: '舱外真�
 dss.area.register('station_deck_h', { block: 'station_core', name: '甲板（横）', x: 4, y: 14, w: 50, h: 20, floor: 'station_deck' });
 dss.area.register('station_deck_v', { block: 'station_core', name: '甲板（纵）', x: 14, y: 4, w: 30, h: 40, floor: 'station_deck' });
 for (let i = 1; i <= dss.place.surfaceCount('rock_planet'); i++) dss.place.register('rock_planet_s' + i, { kind: 'block', parent: 'rock_planet', zone: 'surface', name: '岩石行星地表 ' + i, state: i === 1 ? 'available' : 'hidden' });
+// 矿脉是一种地板：带 vein 标签，yields 写每格每单出什么。矿采不完，采矿不改地板。
+// 下面这片 6×4 的矿脉只是给手动测试用的（暂定）；自动测试自己铺矿，不依赖它。
+// [P1]
+dss.tag.register('vein', { name: '矿脉（任一种）' });
+dss.floor.register('ore_vein', { name: '矿脉', tags: ['vacuum', 'rock', 'vein'], yields: { ore: 1 } });
+dss.area.register('rock_planet_s1_ore', { block: 'rock_planet_s1', name: '矿脉（手动测试）', x: 20, y: 20, w: 6, h: 4, floor: 'ore_vein' });
 
 // —— 物品 ——
 // 能量块与两种无人机（cargo_drone、work_drone）由 js/30-item.js 登记，这里只登记材料。
 // [P0]
 dss.item.register('ore', { name: '矿石' });
 dss.item.register('metal', { name: '金属' });
+
+// —— 配方 ——
+// 配方 ID 就是机器的建筑 ID，一台机器一条配方。点一下机器＝取走上一单的产出、从核心扣原料、开下一单；没有自动续。
+// mode 写 timer 是计时作业，days 是天数（实际天数还要乘离核心的距离系数）；不写 mode 是月作业，到下个月第 1 天结束。
+// tokens 是开一单预支的下月算力。采矿机的 out 留空：它按压住的矿脉格逐格出产，出什么看地板的 yields。
+// [P1]
+dss.recipe.register('metal_smelter', { mode: 'timer', days: 3, tokens: 10000, in: { ore: 4 }, out: { metal: 2 } });
+dss.recipe.register('drone_factory', { tokens: 20000, in: { metal: 2 }, out: { cargo_drone: 1, work_drone: 1 } });
+dss.recipe.register('asteroid_catcher', { tokens: 5000, in: {}, out: { ore: 4 } });
+dss.recipe.register('rock_miner', { tokens: 5000, in: {}, out: {} });
 
 // —— 建筑 ——
 // 每座都从 building_template 抄一份再改；模板给的缺省是 1×1、建造算力 5000、工期 1 天、耐久 30、每月磨损 1、放在 building 层、读 floor 层的地块特征。
@@ -180,6 +200,20 @@ dss.build.extend('damaged_segment', 'damaged_segment_v', {
   w: 10, // 10×20＝200 格，修它要 200 架工程无人机
   h: 20,
 });
+// 采矿机开局不放，要玩家自己建。
+// [P1]
+dss.build.extend('building_template', 'rock_miner', {
+  cat: 'production', // 生产类
+  name: '采矿机',
+  w: 2,
+  h: 2,
+  cost: {
+    metal: 10,
+  },
+  buildDays: 5,
+  requiresAny: ['vein'], // 占的四格里至少一格是矿脉才能建
+  yieldTag: 'vein', // 压住几格矿脉就出几格的产量
+});
 
 // —— 新开局 ——
 // 没有存档时，启动流程先重置存档再发 newgame；读档成功时不发。这里把开局的东西放进轨道空间站。
@@ -247,6 +281,21 @@ dss.on('newgame', function () {
 //    再试几条拒绝：
 //      dss.build.place('station_core', 'metal_smelter', 20, 6, { from: c })     期望 reason 为 'blocked'（压在未修舱段上）
 //      dss.build.place('station_core', 'solar_panel', 32, 28, { from: c })      期望 reason 为 'tags'（太阳能板不能放在空间站地板上）
-// 4. 试存读档与清档：
-//      dss.save.save();     然后刷新页面，再做第 2 步：日期应停在刚才推进到的那天，第 3 步建的冶炼炉还在。
+// 4. 试生产：点一下机器就开工，到期再点一下收货。
+//      const m = { block: 'station_core', x: 20, y: 24 };      开局那座冶炼炉
+//      dss.job.operate(m)                                      期望 { ok: true, collected: {}, end: 今天 + 4 }；核心里矿石少 4
+//      dss.compute.planned()                                   期望 10000（预支下个月的算力，本月已花不变）
+//      dss.time.advance(4);
+//      dss.job.operate(m)                                      期望 collected 为 { metal: 2 }，并接着开下一单
+//    试矿脉：先免费放一座核心打开岩石行星地表 1，往它的核心放几架货运无人机，再在手动测试矿区放采矿机。
+//      dss.build.place('rock_planet_s1', 'wormhole_core', 60, 60, { free: true });
+//      dss.item.add(dss.build.container(dss.wormhole.coreOf('rock_planet_s1')), 'cargo_drone', 4);
+//      dss.build.place('rock_planet_s1', 'rock_miner', 50, 50, { free: true })      期望 reason 为 'tags'、missing 为 ['vein']（没压到矿脉）
+//      dss.build.place('rock_planet_s1', 'rock_miner', 20, 20, { free: true })      期望 ok（四格都是矿脉）
+//      dss.job.operate({ block: 'rock_planet_s1', x: 20, y: 20 })                   期望 ok；月作业，到下个月第 1 天结束
+//      dss.build.get({ block: 'rock_planet_s1', x: 20, y: 20 }).obj.job.out         期望 { ore: 4 }
+//      dss.time.advance(30);
+//      dss.job.operate({ block: 'rock_planet_s1', x: 20, y: 20 })                   期望 collected 为 { ore: 4 }
+// 5. 试存读档与清档：
+//      dss.save.save();     然后刷新页面，再做第 2 步：日期应停在刚才推进到的那天，前面建的东西都还在。
 //      dss.save.clear(); location.reload();     回到全新的开局。
