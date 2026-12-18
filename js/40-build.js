@@ -4,8 +4,9 @@
 //   登记 [P0]：dss.build.registry（登记表，存初始副本）、cats（七类）、register(id, def)、extend(baseId, id, fields)、set(id, 点路径, 值)、
 //             def(id)、known(id)、ids()、field(id, 点路径)（读字段的唯一入口）、zero（零值表）、recompute(id?)、source(id)、checkDef(id, def)、clone(v)
 //   框架内容 [P0]：建筑模板 building_template、标签 no_remove_block
-//   实例 [P0]：checkAddr(addr)、entry(block, x, y, obj)、get(addr)、list(filter)、container(addr)、isWorking(addr)、isBuilt(addr)
-//   放置与拆除 [P0]：place(block, type, x, y, opts)、distanceFactor(block, x, y)、buildDays(block, type, x, y)、finish(addr)、
+//   实例 [P0]：checkAddr(addr)、checkAmount(n, what)、entry(block, x, y, obj)、get(addr)、list(filter)、container(addr)、isWorking(addr)、isBuilt(addr)
+//   放置与拆除 [P0]：fit(block, type, x, y, ignore)（几何与地块特征，place 与 move 共用）、prepay(block, type, from)（非免费放置的资源检查）、
+//             place(block, type, x, y, opts)、distanceFactor(block, x, y)、buildDays(block, type, x, y)、finish(addr)、
 //             refund(addr)、remove(addr, opts)、setStop(addr, reason, on)、onLoad()
 //   耐久 [P1]：wear(addr, n)、maintain(addr)、wearAll()（每月固定磨损）
 //   按格产出 [P1]：yieldCells(addr)、yieldCount(addr)、yieldOut(addr, perCell)
@@ -34,6 +35,7 @@
 // [本棒未写的档] 无（P0/P1/P2 全完成）。电网结算、修正栈、放地板本棒不做（不属于本块任何一档），没有为它们留占位。
 // 三份数据：初始副本（dss.build.registry，只由载入期的 register、extend、set 写）→ 生效定义（dss.build.defs，预先算好，读取 O(1)）；抄录来源（dss.build.sources）。
 // 建筑实例只存状态（type、hp、power、stop、inv、job），存在区块 building 层的左上角格里；定义永远从登记读。
+// 本文件内部把 get、list 给的建筑记录直接当地址传（记录带 block 与左上角 x、y，本身就是合法地址），不另拼一份。
 // 运行期依赖：dss.grid、dss.place、dss.layer（地点与网格）、dss.item、dss.wormhole、dss.compute.spend、dss.time.day、dss.task.add、dss.drone.work/cargo/workNeed/cargoNeed。
 // 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame，也不碰 dss.task 与 dss.drone。
 
@@ -305,6 +307,18 @@ dss.build.checkAddr = function (addr) {
 };
 
 /**
+ * 校验一个量（磨损量、电量；wear、charge、drain 共用）。
+ * @param {any} n 须为非负整数，否则 throw RangeError
+ * @param {string} what 报错时写的量名，如 '磨损量'、'电量'
+ * @returns {void}
+ */
+dss.build.checkAmount = function (n, what) {
+  if (!Number.isInteger(n) || n < 0) {
+    throw new RangeError('[dss.build] ' + what + '须为非负整数：' + String(n));
+  }
+};
+
+/**
  * 拼一条建筑记录（get 与 list 共用）。
  * @param {string} block
  * @param {number} x 左上角
@@ -386,14 +400,78 @@ dss.build.isBuilt = function (addr) {
 // —— 放置、工地与拆除 ——
 
 /**
+ * 某类型的建筑能不能落在 (x, y)：几何与地块特征两项检查（place 第 3、4 步与 move 第 2、3 步共用，只此一处）。
+ *  - 几何：dss.grid.canPlace(block, x, y, w, h, { layer })；给了 ignore 时传 { ignore, layer }（核心转移时忽略自己原来的占格）→ 'blocked'
+ *  - 地块特征：dss.layer.match(block, readLayers, x, y, w, h, { requires, forbids, requiresAny }) → { reason: 'tags', missing, forbidden }
+ * 纯检查，不改状态。类型是否登记、w 与 h 是否读作 0、layer 是否可用由调用方先查。
+ * @param {string} block
+ * @param {string} type 建筑类型 ID
+ * @param {number} x 左上角
+ * @param {number} y 左上角
+ * @param {[number, number]} [ignore] 几何检查时当作空着的那座建筑的左上角
+ * @returns {{ ok: true } | { ok: false, reason: 'blocked' } | { ok: false, reason: 'tags', missing: string[], forbidden: string[] }}
+ */
+dss.build.fit = function (block, type, x, y, ignore) {
+  const w = dss.build.field(type, 'w');
+  const h = dss.build.field(type, 'h');
+  const layer = dss.build.field(type, 'layer');
+  if (!dss.grid.canPlace(block, x, y, w, h, ignore ? { ignore, layer } : { layer })) {
+    return { ok: false, reason: 'blocked' };
+  }
+  const rule = {
+    requires: dss.build.field(type, 'requires'),
+    forbids: dss.build.field(type, 'forbids'),
+    requiresAny: dss.build.field(type, 'requiresAny'),
+  };
+  const hit = dss.layer.match(block, dss.build.field(type, 'readLayers'), x, y, w, h, rule);
+  return hit.ok ? { ok: true } : { ok: false, reason: 'tags', missing: hit.missing, forbidden: hit.forbidden };
+};
+
+/**
+ * 非免费放置的资源检查（place 第 6–8 步）。通过时算力已经扣掉；材料只演算、不取（由 place 在写格前正式取）。
+ *  6. 材料（cost 非空时）：没给 from → 'no_source'；经 dss.wormhole.send 演算不通过 → 它的 reason
+ *  7. 无人机（建虫洞核心不检查）：工程无人机不够 → 'no_work_drone'；货运无人机不够 → 'no_drone'
+ *  8. 算力（tokens 大于 0 时，最后检查）：dss.compute.spend(tokens, 'build') 不成 → 'compute'
+ * @param {string} block 要放置的区块
+ * @param {string} type 建筑类型 ID
+ * @param {{ block: string, x: number, y: number }} [from] 出材料的虫洞核心
+ * @returns {{ ok: true } | { ok: false, reason: 'no_source'|'source_not_core'|'missing_items'|'freight'|'no_work_drone'|'no_drone'|'compute' }}
+ */
+dss.build.prepay = function (block, type, from) {
+  const cost = dss.item.demand(dss.build.field(type, 'cost'));
+  if (Object.keys(cost).length > 0) {
+    if (!from) {
+      return { ok: false, reason: 'no_source' };
+    }
+    const dry = dss.wormhole.send(from, { block }, cost, { purpose: 'build', dryRun: true });
+    if (!dry.ok) {
+      return { ok: false, reason: dry.reason };
+    }
+  }
+  if (!dss.build.field(type, 'core')) {
+    if (dss.drone.work(block).free < dss.drone.workNeed(type)) {
+      return { ok: false, reason: 'no_work_drone' };
+    }
+    if (dss.drone.cargo(block).free < dss.drone.cargoNeed(type, cost)) {
+      return { ok: false, reason: 'no_drone' };
+    }
+  }
+  const tokens = dss.build.field(type, 'tokens');
+  if (tokens > 0 && !dss.compute.spend(tokens, 'build')) {
+    return { ok: false, reason: 'compute' };
+  }
+  return { ok: true };
+};
+
+/**
  * 放置建筑（全有或全无）。免费放置当场建成；否则成为工地并排一条 build 任务，到期由任务调 finish 建成。
  * 抛错：type 未登记、w 或 h 读作 0、layer 未登记或是生成层 → throw Error。
  * 检查顺序与 reason：
  *  1. 类型是模板 → 'template'
  *  2. 区块状态：虫洞核心（core 为真）——本区块已有核心 → 'core_exists'，区块 hidden → 'not_available'；其它建筑——区块不是 open → 'not_open'
- *  3. 几何（出界、没有地板、被占）→ 'blocked'
+ *  3. 几何（出界、没有地板、被占）→ 'blocked'（第 3、4 步见 fit）
  *  4. 占格在 readLayers 各层上的格子标签不满足 requires、forbids、requiresAny → { reason: 'tags', missing, forbidden }
- *  5. opts.free 为真：跳过 6–8
+ *  5. opts.free 为真：跳过 6–8（第 6–8 步见 prepay）
  *  6. 材料（cost 非空时）：没给 opts.from → 'no_source'；经 dss.wormhole.send 演算不通过 → 'source_not_core'、'missing_items' 或 'freight'
  *  7. 无人机（建虫洞核心不检查）：工程无人机不够 → 'no_work_drone'；货运无人机不够 → 'no_drone'
  *  8. 算力（tokens 大于 0 时，最后检查）：dss.compute.spend(tokens, 'build') 不成 → 'compute'
@@ -436,41 +514,16 @@ dss.build.place = function (block, type, x, y, opts) {
   if (!core && state !== 'open') {
     return { ok: false, reason: 'not_open' };
   }
-  if (!dss.grid.canPlace(block, x, y, w, h, { layer })) {
-    return { ok: false, reason: 'blocked' };
-  }
-  const rule = {
-    requires: dss.build.field(type, 'requires'),
-    forbids: dss.build.field(type, 'forbids'),
-    requiresAny: dss.build.field(type, 'requiresAny'),
-  };
-  const fit = dss.layer.match(block, dss.build.field(type, 'readLayers'), x, y, w, h, rule);
-  if (!fit.ok) {
-    return { ok: false, reason: 'tags', missing: fit.missing, forbidden: fit.forbidden };
+  const site = dss.build.fit(block, type, x, y);
+  if (!site.ok) {
+    return site;
   }
   const cost = dss.item.demand(dss.build.field(type, 'cost'));
   const paid = !o.free && Object.keys(cost).length > 0;
   if (!o.free) {
-    if (paid) {
-      if (!o.from) {
-        return { ok: false, reason: 'no_source' };
-      }
-      const dry = dss.wormhole.send(o.from, { block }, cost, { purpose: 'build', dryRun: true });
-      if (!dry.ok) {
-        return { ok: false, reason: dry.reason };
-      }
-    }
-    if (!core) {
-      if (dss.drone.work(block).free < dss.drone.workNeed(type)) {
-        return { ok: false, reason: 'no_work_drone' };
-      }
-      if (dss.drone.cargo(block).free < dss.drone.cargoNeed(type, cost)) {
-        return { ok: false, reason: 'no_drone' };
-      }
-    }
-    const tokens = dss.build.field(type, 'tokens');
-    if (tokens > 0 && !dss.compute.spend(tokens, 'build')) {
-      return { ok: false, reason: 'compute' };
+    const pre = dss.build.prepay(block, type, o.from);
+    if (!pre.ok) {
+      return pre;
     }
   }
   const days = o.free ? 0 : dss.build.buildDays(block, type, x, y);
@@ -530,10 +583,10 @@ dss.build.buildDays = function (block, type, x, y) {
  */
 dss.build.finish = function (addr) {
   const g = dss.build.get(addr);
-  if (!g || g.obj.stop.build !== true) {
+  if (!g || dss.build.isBuilt(g)) {
     return false;
   }
-  dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'build', false);
+  dss.build.setStop(g, 'build', false);
   dss.emit('buildready', { block: g.block, x: g.x, y: g.y, type: g.type });
   if (dss.build.field(g.type, 'core') && dss.place.state(g.block) === 'available') {
     dss.place.open(g.block);
@@ -549,20 +602,10 @@ dss.build.finish = function (addr) {
  */
 dss.build.refund = function (addr) {
   const g = dss.build.get(addr);
-  /** @type {Record<string, number>} */
-  const out = {};
   if (!g) {
-    return out;
+    return {};
   }
-  const parts = [g.obj.inv ? dss.item.contents(g.obj.inv) : {}, dss.item.demand(dss.build.field(g.type, 'cost'))];
-  for (const part of parts) {
-    for (const id of Object.keys(part)) {
-      if (part[id] > 0) {
-        out[id] = (out[id] || 0) + part[id];
-      }
-    }
-  }
-  return out;
+  return dss.item.sum([g.obj.inv ? dss.item.contents(g.obj.inv) : {}, dss.item.demand(dss.build.field(g.type, 'cost'))]);
 };
 
 /**
@@ -671,9 +714,7 @@ dss.on('load', function () {
  * @returns {boolean} 没有建筑、类型未登记或定义的 hp 为 0（不磨损）返回 false
  */
 dss.build.wear = function (addr, n) {
-  if (!Number.isInteger(n) || n < 0) {
-    throw new RangeError('[dss.build] 磨损量须为非负整数：' + String(n));
-  }
+  dss.build.checkAmount(n, '磨损量');
   const g = dss.build.get(addr);
   if (!g || !dss.build.known(g.type) || dss.build.field(g.type, 'hp') === 0) {
     return false;
@@ -681,7 +722,7 @@ dss.build.wear = function (addr, n) {
   const before = g.obj.hp;
   g.obj.hp = Math.max(0, before - n);
   if (before > 0 && g.obj.hp === 0) {
-    dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', true);
+    dss.build.setStop(g, 'wear', true);
   }
   return true;
 };
@@ -697,7 +738,7 @@ dss.build.maintain = function (addr) {
     return false;
   }
   g.obj.hp = dss.build.field(g.type, 'hp');
-  dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', false);
+  dss.build.setStop(g, 'wear', false);
   dss.emit('buildmaintain', { block: g.block, x: g.x, y: g.y });
   return true;
 };
@@ -709,9 +750,8 @@ dss.build.maintain = function (addr) {
  */
 dss.build.wearAll = function () {
   for (const e of dss.build.list()) {
-    const addr = { block: e.block, x: e.x, y: e.y };
-    if (dss.build.known(e.type) && dss.build.field(e.type, 'hp') > 0 && dss.build.isBuilt(addr)) {
-      dss.build.wear(addr, dss.build.field(e.type, 'wear'));
+    if (dss.build.known(e.type) && dss.build.field(e.type, 'hp') > 0 && dss.build.isBuilt(e)) {
+      dss.build.wear(e, dss.build.field(e.type, 'wear'));
     }
   }
 };
@@ -785,19 +825,13 @@ dss.build.yieldOut = function (addr, perCell) {
   if (dss.build.field(g.type, 'yieldTag') === '') {
     return base;
   }
-  /** @type {Record<string, number>} */
-  const out = {};
-  for (const [x, y] of dss.build.yieldCells(addr)) {
+  const parts = dss.build.yieldCells(addr).map(([x, y]) => {
     const floor = dss.grid.get(g.block, x, y, 'floor');
     const y1 = typeof floor === 'string' && dss.floor.has(floor) ? dss.floor.get(floor).yields : undefined;
     const own = y1 !== null && typeof y1 === 'object' && !Array.isArray(y1) && Object.keys(y1).length > 0;
-    const part = own ? dss.item.demand(y1) : base;
-    for (const id of Object.keys(part)) {
-      if (part[id] > 0) {
-        out[id] = (out[id] || 0) + part[id];
-      }
-    }
-  }
+    return own ? dss.item.demand(y1) : base;
+  });
+  const out = dss.item.sum(parts);
   return Object.keys(out).length > 0 ? out : null;
 };
 
@@ -874,7 +908,7 @@ dss.build.finishUpgrade = function (addr) {
     }
     g.obj.type = to;
     g.obj.hp = dss.build.field(to, 'hp');
-    dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', false);
+    dss.build.setStop(g, 'wear', false);
   }
   dss.emit('buildupgrade', { block: g.block, x: g.x, y: g.y, type: g.type, to });
   return true;
@@ -889,9 +923,7 @@ dss.build.finishUpgrade = function (addr) {
  * @returns {number} 实收的电；没有建筑或 powerCap 为 0 时为 0
  */
 dss.build.charge = function (addr, amount) {
-  if (!Number.isInteger(amount) || amount < 0) {
-    throw new RangeError('[dss.build] 电量须为非负整数：' + String(amount));
-  }
+  dss.build.checkAmount(amount, '电量');
   const g = dss.build.get(addr);
   if (!g) {
     return 0;
@@ -911,9 +943,7 @@ dss.build.charge = function (addr, amount) {
  * @returns {number} 实际取到的电；没有建筑为 0
  */
 dss.build.drain = function (addr, amount) {
-  if (!Number.isInteger(amount) || amount < 0) {
-    throw new RangeError('[dss.build] 电量须为非负整数：' + String(amount));
-  }
+  dss.build.checkAmount(amount, '电量');
   const g = dss.build.get(addr);
   if (!g) {
     return 0;
@@ -929,7 +959,7 @@ dss.build.drain = function (addr, amount) {
  * [P2] 在区块内转移虫洞核心（即时、免费；别的建筑不能挪）。容器与状态原样带走。
  * 检查顺序与 reason：
  *  1. 没有建筑 → 'no_building'；类型未登记或不是虫洞核心 → 'not_movable'
- *  2. 新位置几何上放不下（忽略自己原来的占格）→ 'blocked'
+ *  2. 新位置几何上放不下（忽略自己原来的占格）→ 'blocked'（第 2、3 步见 fit）
  *  3. 新位置的格子标签不满足 requires、forbids、requiresAny → { reason: 'tags', missing, forbidden }
  * 执行：清旧位、把同一个状态对象写到新位；emit('buildmove', { block, type, from: [x, y], to: [nx, ny] })。
  * @param {{ block: string, x: number, y: number }} addr 虫洞核心
@@ -947,23 +977,13 @@ dss.build.move = function (addr, nx, ny) {
   if (!dss.build.known(g.type) || !dss.build.field(g.type, 'core')) {
     return { ok: false, reason: 'not_movable' };
   }
-  const w = dss.build.field(g.type, 'w');
-  const h = dss.build.field(g.type, 'h');
+  const site = dss.build.fit(g.block, g.type, nx, ny, [g.x, g.y]);
+  if (!site.ok) {
+    return site;
+  }
   const layer = dss.build.field(g.type, 'layer');
-  if (!dss.grid.canPlace(g.block, nx, ny, w, h, { ignore: [g.x, g.y], layer })) {
-    return { ok: false, reason: 'blocked' };
-  }
-  const rule = {
-    requires: dss.build.field(g.type, 'requires'),
-    forbids: dss.build.field(g.type, 'forbids'),
-    requiresAny: dss.build.field(g.type, 'requiresAny'),
-  };
-  const fit = dss.layer.match(g.block, dss.build.field(g.type, 'readLayers'), nx, ny, w, h, rule);
-  if (!fit.ok) {
-    return { ok: false, reason: 'tags', missing: fit.missing, forbidden: fit.forbidden };
-  }
   const obj = dss.grid.clear(g.block, g.x, g.y, layer);
-  dss.grid.put(g.block, nx, ny, w, h, obj, layer);
+  dss.grid.put(g.block, nx, ny, dss.build.field(g.type, 'w'), dss.build.field(g.type, 'h'), obj, layer);
   dss.emit('buildmove', { block: g.block, type: g.type, from: [g.x, g.y], to: [nx, ny] });
   return { ok: true, addr: { block: g.block, x: nx, y: ny } };
 };
@@ -1001,14 +1021,8 @@ dss.build.removeBlock = function (block, to, opts) {
   if (to.block === block || !dss.wormhole.isCore(to)) {
     return { ok: false, reason: 'bad_target' };
   }
-  /** @type {Record<string, number>} */
-  const pool = {};
   const parts = dss.build.list({ block }).map((e) => ({ x: e.x, y: e.y, type: e.type, returned: dss.build.refund(e) }));
-  for (const p of parts) {
-    for (const id of Object.keys(p.returned)) {
-      pool[id] = (pool[id] || 0) + p.returned[id];
-    }
-  }
+  const pool = dss.item.sum(parts.map((p) => p.returned));
   const energy = dss.cfg.energyItem;
   const freight = dss.wormhole.freight(block, to.block);
   const items = { ...pool };
