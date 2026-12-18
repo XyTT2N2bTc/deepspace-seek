@@ -1,11 +1,13 @@
 // @ts-check
 // [模块职责] 块 B 时间，加载序号 2：游戏内日期（从开局第 0 天起的天数）、历法推算、按天推进并发 day/month/year 事件、速度档与暂停的解锁、time 存档提供者。
 // [公开接口]
-//   状态：dss.time.day（非负整数）、dss.time.speed（速度档下标）、dss.time.paused（布尔）、
-//         dss.time.unlocked（已解锁的速度档下标数组）、dss.time.pauseUnlocked（暂停是否已解锁）、dss.time.acc（不足一天的毫秒零头，不存档）
-//   历法：dss.time.date(day)、dss.time.format(day)
+//   状态（都由 dss.time.loadState 写出初值，载入期以 undefined 调一次）：
+//         dss.time.day（从开局第 0 天起过了多少天，非负整数，唯一的日期状态）、dss.time.speed（当前速度档下标，指向 dss.cfg.msPerDay）、
+//         dss.time.paused（是否暂停，升级解锁后才可置 true）、dss.time.unlocked（已解锁的速度档下标数组，默认只有 dss.cfg.defaultSpeed）、
+//         dss.time.pauseUnlocked（暂停是否已解锁）、dss.time.acc（update 攒下的不足一天的毫秒零头，不存档）
+//   历法：dss.time.date(day)、dss.time.format(day)、dss.time.checkDays(value, what)
 //   推进：dss.time.advance(n)、dss.time.update(dtMs)
-//   速度：dss.time.unlock(what)、dss.time.isUnlocked(what)、dss.time.setSpeed(i)、dss.time.setPaused(on)
+//   速度：dss.time.isSpeed(i)、dss.time.unlock(what)、dss.time.isUnlocked(what)、dss.time.setSpeed(i)、dss.time.setPaused(on)、dss.time.emitSpeed()
 //   存档：dss.time.saveState()、dss.time.loadState(data)，登记为存档提供者 'time'
 //   事件（本文件发出）：day { day, date }、month { day, year, month }、year { day, year }、speed { speed, paused }；订阅 tick { dt }
 //   cfg 键：daysPerMonth、monthsPerYear、startYear、msPerDay（数组，每个速度档一天多少毫秒）、defaultSpeed、maxDaysPerFrame
@@ -14,6 +16,8 @@
 //   - 改行为：重赋值或包裹 dss.time.<函数>，例 dss.time.advance = (old => function (n) { return old.call(this, n); })(dss.time.advance);（内部互调已全部经 dss.time 查找，覆盖即生效）；
 //   - 跟着时间走的逻辑不要改本文件，在自己的文件里 dss.on('day' 或 'month' 或 'year', 处理函数)；同一事件的处理顺序＝脚本加载顺序；
 //   - 「伪暂停」的具体含义留给升级内容棒：本棒只提供受解锁限制的 paused 位，paused 为真时 update 不推进（advance 仍可直接调）；
+//   - 一个语义只有一个入口（tests/10-time.test.js 的邻接表逐条检查）：缺省状态在 loadState、天数校验在 checkDays、速度档下标范围在 isSpeed、
+//     解锁查询在 isUnlocked、发 speed 事件在 emitSpeed、发 day/month/year 在 advance；要加新路径先改那张表；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
 // 载入期只做定义、登记与挂钩子，不碰 document、window、localStorage、requestAnimationFrame（final/interfaces.md §1 第 5 条）。
@@ -28,18 +32,66 @@ dss.cfg.msPerDay = [30000];
 dss.cfg.defaultSpeed = 0;
 dss.cfg.maxDaysPerFrame = 3;
 
-/** 从开局第 0 天起过了多少天，非负整数。唯一的日期状态。 */
-dss.time.day = 0;
-/** 当前速度档下标，指向 dss.cfg.msPerDay */
-dss.time.speed = dss.cfg.defaultSpeed;
-/** 是否暂停（升级解锁后才可置 true） */
-dss.time.paused = false;
-/** @type {number[]} 已解锁的速度档下标；默认只有 dss.cfg.defaultSpeed */
-dss.time.unlocked = [dss.cfg.defaultSpeed];
-/** 暂停是否已解锁 */
-dss.time.pauseUnlocked = false;
-/** update 攒下的、不足一天的毫秒数；不存档 */
-dss.time.acc = 0;
+/**
+ * @typedef {object} TimeSave time 存档提供者存取的值
+ * @property {number} day 从开局第 0 天起过了多少天
+ * @property {number} speed 当前速度档下标
+ * @property {boolean} paused 是否暂停
+ * @property {number[]} unlocked 已解锁的速度档下标
+ * @property {boolean} pause 暂停是否已解锁
+ */
+
+/**
+ * time 存档提供者的 load，也是全部时间状态的唯一初值来源（本文件载入期以 undefined 调一次）：
+ * 装回 dss.time.day、speed、paused、unlocked（拷贝）、pauseUnlocked，并清掉不足一天的零头 acc。
+ * 存档值原样装回，不按当前 dss.cfg.msPerDay 校验。
+ * @param {TimeSave | undefined} data
+ *   undefined（新开局或存档里没有 time）归 { day: 0, speed: dss.cfg.defaultSpeed, paused: false, unlocked: [dss.cfg.defaultSpeed], pause: false }
+ * @returns {void}
+ */
+dss.time.loadState = function (data) {
+  const d = data || {
+    day: 0,
+    speed: dss.cfg.defaultSpeed,
+    paused: false,
+    unlocked: [dss.cfg.defaultSpeed],
+    pause: false,
+  };
+  dss.time.day = d.day;
+  dss.time.speed = d.speed;
+  dss.time.paused = d.paused;
+  dss.time.unlocked = d.unlocked.slice();
+  dss.time.pauseUnlocked = d.pause;
+  dss.time.acc = 0;
+};
+
+dss.time.loadState(undefined);
+
+/**
+ * time 存档提供者的 save：取当前时间状态。
+ * @returns {TimeSave}
+ */
+dss.time.saveState = function () {
+  return {
+    day: dss.time.day,
+    speed: dss.time.speed,
+    paused: dss.time.paused,
+    unlocked: dss.time.unlocked.slice(),
+    pause: dss.time.pauseUnlocked,
+  };
+};
+
+/**
+ * 校验天数参数：须为非负整数，否则 throw RangeError，消息为 '[dss.time] ' + what + '须为非负整数：' + 值。
+ * @param {any} value 待校验的值
+ * @param {string} what 这个参数叫什么，如 '天数'、'advance 的天数'
+ * @returns {void}
+ */
+dss.time.checkDays = function (value, what) {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new RangeError('[dss.time] ' + what + '须为非负整数：' + String(value));
+  }
+};
 
 /**
  * 把天数换算成年月日。
@@ -48,9 +100,7 @@ dss.time.acc = 0;
  */
 dss.time.date = function (day) {
   const d = day === undefined ? dss.time.day : day;
-  if (!Number.isInteger(d) || d < 0) {
-    throw new RangeError('[dss.time] 天数须为非负整数：' + String(d));
-  }
+  dss.time.checkDays(d, '天数');
   const perMonth = dss.cfg.daysPerMonth;
   const perYear = perMonth * dss.cfg.monthsPerYear;
   const inYear = d % perYear;
@@ -84,9 +134,7 @@ dss.time.format = function (day) {
  */
 dss.time.advance = function (n) {
   const count = n === undefined ? 1 : n;
-  if (!Number.isInteger(count) || count < 0) {
-    throw new RangeError('[dss.time] advance 的天数须为非负整数：' + String(count));
-  }
+  dss.time.checkDays(count, 'advance 的天数');
   for (let i = 0; i < count; i += 1) {
     dss.time.day += 1;
     const day = dss.time.day;
@@ -143,6 +191,15 @@ dss.on('tick', function (e) {
 });
 
 /**
+ * i 是不是 dss.cfg.msPerDay 里有的速度档下标（范围内的整数）。
+ * @param {any} i
+ * @returns {boolean}
+ */
+dss.time.isSpeed = function (i) {
+  return Number.isInteger(i) && i >= 0 && i < dss.cfg.msPerDay.length;
+};
+
+/**
  * 解锁速度档或暂停（由升级内容调用；重复解锁无操作）。
  * @param {number|'pause'} what 速度档下标（须为 dss.cfg.msPerDay 范围内的整数，否则 throw RangeError）或 'pause'；其他类型 throw TypeError
  * @returns {void}
@@ -155,10 +212,10 @@ dss.time.unlock = function (what) {
   if (typeof what !== 'number') {
     throw new TypeError('[dss.time] unlock 的参数须为速度档下标或 \'pause\'：' + String(what));
   }
-  if (!Number.isInteger(what) || what < 0 || what >= dss.cfg.msPerDay.length) {
+  if (!dss.time.isSpeed(what)) {
     throw new RangeError('[dss.time] unlock 的速度档下标越界：' + String(what));
   }
-  if (!dss.time.unlocked.includes(what)) {
+  if (!dss.time.isUnlocked(what)) {
     dss.time.unlocked.push(what);
   }
 };
@@ -176,16 +233,24 @@ dss.time.isUnlocked = function (what) {
 };
 
 /**
+ * 发 speed { speed, paused }，报告当前速度档与暂停位（setSpeed、setPaused 成功后调）。
+ * @returns {void}
+ */
+dss.time.emitSpeed = function () {
+  dss.emit('speed', { speed: dss.time.speed, paused: dss.time.paused });
+};
+
+/**
  * 切换速度档。未解锁或越界返回 false 不变；成功发 speed { speed, paused } 并返回 true。
  * @param {number} i 速度档下标
  * @returns {boolean}
  */
 dss.time.setSpeed = function (i) {
-  if (!Number.isInteger(i) || i < 0 || i >= dss.cfg.msPerDay.length || !dss.time.isUnlocked(i)) {
+  if (!dss.time.isSpeed(i) || !dss.time.isUnlocked(i)) {
     return false;
   }
   dss.time.speed = i;
-  dss.emit('speed', { speed: dss.time.speed, paused: dss.time.paused });
+  dss.time.emitSpeed();
   return true;
 };
 
@@ -202,44 +267,8 @@ dss.time.setPaused = function (on) {
     return false;
   }
   dss.time.paused = on;
-  dss.emit('speed', { speed: dss.time.speed, paused: dss.time.paused });
+  dss.time.emitSpeed();
   return true;
-};
-
-/**
- * time 存档提供者的 save：取当前时间状态。
- * @returns {{ day: number, speed: number, paused: boolean, unlocked: number[], pause: boolean }} unlocked＝已解锁速度档下标，pause＝暂停是否已解锁
- */
-dss.time.saveState = function () {
-  return {
-    day: dss.time.day,
-    speed: dss.time.speed,
-    paused: dss.time.paused,
-    unlocked: dss.time.unlocked.slice(),
-    pause: dss.time.pauseUnlocked,
-  };
-};
-
-/**
- * time 存档提供者的 load：装回时间状态并清掉不足一天的零头。
- * @param {{ day: number, speed: number, paused: boolean, unlocked: number[], pause: boolean } | undefined} data
- *   undefined（新开局或存档里没有 time）归 { day: 0, speed: dss.cfg.defaultSpeed, paused: false, unlocked: [dss.cfg.defaultSpeed], pause: false }
- * @returns {void}
- */
-dss.time.loadState = function (data) {
-  const d = data || {
-    day: 0,
-    speed: dss.cfg.defaultSpeed,
-    paused: false,
-    unlocked: [dss.cfg.defaultSpeed],
-    pause: false,
-  };
-  dss.time.day = d.day;
-  dss.time.speed = d.speed;
-  dss.time.paused = d.paused;
-  dss.time.unlocked = d.unlocked.slice();
-  dss.time.pauseUnlocked = d.pause;
-  dss.time.acc = 0;
 };
 
 dss.save.register('time', { save: function () { return dss.time.saveState(); }, load: function (data) { dss.time.loadState(data); } });
