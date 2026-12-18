@@ -1892,3 +1892,95 @@ describe('@P1', () => {
     });
   });
 });
+
+describe('@P2', () => {
+  test('拆区块时不动任务', () => {
+    const w = world();
+    const { dss } = w;
+    dss.task.add('b', {
+      kind: 'maintain',
+      at: [6, 1],
+      days: 5,
+    });
+    dss.task.add('b', {
+      kind: 'build',
+      at: [0, 0],
+      days: 5,
+    });
+    const before = plain(dss.task.list('b'));
+    dss.emit('unbuild', {
+      block: 'b',
+      x: 0,
+      y: 0,
+      type: 'factory_t',
+      returned: {},
+      destroyed: {},
+      via: 'block',
+    });
+    assert.deepEqual(plain(dss.task.list('b')), before);
+    assert.equal(before.length, 2);
+    assert.deepEqual(w.of('taskcancel'), []);
+    assert.equal(w.of('taskstart').length, 2);
+  });
+
+  test('核心转移后任务坐标随之改写', () => {
+    const w = world();
+    const { dss } = w;
+    dss.task.register('probe', { done: () => true });
+    const mk = (block, kind, at) => dss.task.add(block, {
+      kind,
+      at,
+      days: 20,
+    });
+    const build = mk('b', 'build', [9, 9]);
+    const maintain = mk('b', 'maintain', [6, 1]);
+    const upgrade = mk('b', 'upgrade', [0, 5]);
+    // 最近反例：别的区块里坐标相同的任务不动
+    const far = mk('c', 'probe', [9, 9]);
+    w.M.job = {
+      start: 10,
+      end: 30,
+      in: {
+        ore: 4,
+      },
+      out: {
+        metal: 2,
+      },
+    };
+    dss.emit('buildmove', {
+      block: 'b',
+      type: 'core_t',
+      from: [9, 9],
+      to: [5, 5],
+    });
+    const at = (block, id) => plain(dss.task.get(block, id).at);
+    assert.deepEqual(at('b', build), [5, 5]);
+    assert.deepEqual(at('b', maintain), [6, 1]);
+    assert.deepEqual(at('b', upgrade), [0, 5]);
+    assert.deepEqual(at('c', far), [9, 9]);
+    for (const id of [build, maintain, upgrade]) {
+      assert.equal(dss.task.get('b', id).endDay, 30, id);
+    }
+    assert.equal(w.M.job.end, 30);
+    // 改写的是存档里的任务本身，且不与事件 payload 共用数组
+    assert.deepEqual(plain(w.tree.b.tasks[build].at), [5, 5]);
+    assert.deepEqual(w.of('taskcancel'), []);
+    assert.equal(w.of('taskstart').length, 4);
+  });
+
+  test('无人机的特殊标签与区块标签共用一套登记', () => {
+    const base = load(['00-core']);
+    const { dss } = load(['00-core', '60-drone']);
+    assert.equal(base.dss.tag.has('off_grid'), false);
+    assert.equal(dss.tag.has('off_grid'), true);
+    assert.equal(typeof dss.tag.get('off_grid').name, 'string');
+    for (const name of ['register', 'add', 'list', 'slots', 'repair', 'pop', 'supply']) {
+      assert.equal(typeof dss.drone[name], 'undefined', 'dss.drone.' + name);
+    }
+    assert.equal(typeof dss.recipe.produce, 'undefined');
+    assert.equal(typeof dss.job.operate, 'function');
+    assert.equal(typeof dss.job.progress, 'function');
+    const added = Object.keys(dss.cfg).filter((k) => !(k in base.dss.cfg)).sort();
+    assert.deepEqual(added, ['maintainDaysPercent', 'maintainTokensPerDay']);
+  });
+});
