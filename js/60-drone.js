@@ -5,11 +5,15 @@
 //   生产全靠点：点一下机器＝取货＋补货＋开工，没有自动续、没有每月生产、没有补货或退货任务。
 // [公开接口]
 //   dss.task.register/def/known/ids（任务种类登记）、dss.task.add/get/list/all/progress/cancel（任务表）
+//   dss.task.rows(block)（区块任务表本体）、dss.task.elapsed(startDay, endDay)（读条进度，任务与作业共用）
 //   dss.task.settle(mode)（结算到期任务）、dss.task.checkKinds()（对未登记种类告警）、dss.task.cancelAnchored(block, x, y)（取消锚任务）、dss.task.moveAnchor(block, from, to)（改写锚格）
 //   dss.job.operate(addr)（点一下机器）、dss.job.progress(addr)（作业读条）、dss.job.monthEnd(day)（月作业结束日）、dss.job.announce()（发本日结束作业的 jobdone）
+//   dss.job.collectFrom(b)（operate 的取货段）、dss.job.startOn(b, recipe, collected)（operate 的补货开工段）
 //   dss.drone.workNeed/cargoNeed（一单要几架）、dss.drone.work/cargo（本区块 { total, used, free }）
-//   dss.drone.maintain(addr)（派维护）、dss.drone.maintainDays(addr)（维护天数）、dss.drone.upgrade(addr, from)（升级、修舱段）
-//   dss.drone.coreBox(block)（本区块核心容器）、dss.drone.anchorType(block, at)（任务锚建筑的类型）、dss.drone.demand(items)（抄清单去 undefined）
+//   dss.drone.fleet(block, item, used)（拼 { total, used, free }）、dss.drone.taskNeed(block, flag, need)（任务占用求和）、dss.drone.jobNeed(block)（作业占用求和）
+//   dss.drone.maintain(addr)（派维护）、dss.drone.maintainDays(addr)（维护天数）、dss.drone.upgrade(addr, from)（升级、修舱段）、dss.drone.upgradeDays(type)（校验升级定义并取读条天数）
+//   dss.drone.addr(block, x, y)（拼地址）、dss.drone.site(addr)（地址上已登记的建筑）、dss.drone.coreBox(block)（本区块核心容器）、dss.drone.anchorType(block, at)（任务锚建筑的类型）
+//   dss.drone.copyItems(items)（抄清单去 undefined）、dss.drone.refusal(reason, extra)（拒绝结果）、dss.drone.payTokens(tokens)（当场花算力）
 //   dss.drone.doneBuild/doneScan/doneMaintain/doneUpgrade（四种任务的到期处理）
 //   dss.recipe.register/get/has/ids/set、dss.recipe.of(type)（按机器取配方；配方 ID 就是机器类型 ID）
 //   任务种类：build、scan、maintain、upgrade；标签：off_grid
@@ -22,6 +26,8 @@
 //   - 改行为：重赋值或包裹 dss.task.<函数>、dss.job.<函数>、dss.drone.<函数>、dss.recipe.<函数>（事件钩子与内部互调全部经 dss 查找，覆盖即生效）；
 //     例：dss.drone.workNeed = (old => function (type) { return old.call(this, type) * 2; })(dss.drone.workNeed);
 //     想做多配方：重赋值 dss.recipe.of；想做自动续：在新文件里挂 dss.on('jobdone', ...) 再调 dss.job.operate；
+//   - 一个语义只有一个入口（tests/60-drone.test.js 的「同一语义只走一条路径」逐条判）：要读写任务表就经 dss.task.rows，要拒绝就经 dss.drone.refusal，依此类推；
+//     新增代码别绕过这些入口，否则后人覆盖入口时你的那一处不跟着变。
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）；
 //     配方或任务种类的登记行被注释掉后不会报错：机器只取货不开工、任务留着不结算，各告警一次。
 // [本棒未写的档] 无（P0/P1/P2 全完成）。
@@ -101,6 +107,16 @@ dss.task.ids = function () {
 // —— 任务表 ——
 
 /**
+ * 区块任务表本体（存档里的活对象，任务 ID → 任务状态）。不 touch。读任务表一律经它；往里加任务只经 dss.task.add。
+ * @param {string} block
+ * @returns {Record<string, any>|null} 区块没动过或还没排过任务为 null
+ */
+dss.task.rows = function (block) {
+  const node = dss.place.node(block);
+  return node && node.tasks ? node.tasks : null;
+};
+
+/**
  * 排一条任务：touch 区块，写进区块节点的 tasks，发 taskstart { block, task, kind, at, startDay, endDay }。不做玩法检查。
  * @param {string} block 区块 ID
  * @param {{ kind: string, at: [number, number], days: number, data?: object }} spec
@@ -162,12 +178,12 @@ dss.task.add = function (block, spec) {
  * @returns {any} 任务的浅拷贝加 id；不存在为 undefined
  */
 dss.task.get = function (block, id) {
-  const node = dss.place.node(block);
-  if (!node || !node.tasks || !Object.prototype.hasOwnProperty.call(node.tasks, id)) {
+  const rows = dss.task.rows(block);
+  if (!rows || !Object.prototype.hasOwnProperty.call(rows, id)) {
     return undefined;
   }
   return {
-    ...node.tasks[id],
+    ...rows[id],
     id,
   };
 };
@@ -179,12 +195,11 @@ dss.task.get = function (block, id) {
  * @returns {any[]} 每条为任务的浅拷贝加 id
  */
 dss.task.list = function (block, filter) {
-  const node = dss.place.node(block);
-  const tasks = node && node.tasks ? node.tasks : {};
+  const rows = dss.task.rows(block) || {};
   const f = filter || {};
   const out = [];
-  for (const id of Object.keys(tasks)) {
-    const t = tasks[id];
+  for (const id of Object.keys(rows)) {
+    const t = rows[id];
     if (f.kind !== undefined && t.kind !== f.kind) {
       continue;
     }
@@ -219,6 +234,16 @@ dss.task.all = function (filter) {
 };
 
 /**
+ * 读条进度：(今天 - 开始日) ÷ (结束日 - 开始日)，夹在 0 到 1 之间。任务与作业的读条都经它算。
+ * @param {number} startDay 开始日
+ * @param {number} endDay 结束日（大于开始日）
+ * @returns {number} 0 到 1
+ */
+dss.task.elapsed = function (startDay, endDay) {
+  return Math.min(1, Math.max(0, (dss.time.day - startDay) / (endDay - startDay)));
+};
+
+/**
  * 任务读条进度：(今天 - 开始日) ÷ (到期日 - 开始日)，夹在 0 到 1 之间。
  * @param {string} block
  * @param {string} id
@@ -226,10 +251,7 @@ dss.task.all = function (filter) {
  */
 dss.task.progress = function (block, id) {
   const t = dss.task.get(block, id);
-  if (!t) {
-    return null;
-  }
-  return Math.min(1, Math.max(0, (dss.time.day - t.startDay) / (t.endDay - t.startDay)));
+  return t ? dss.task.elapsed(t.startDay, t.endDay) : null;
 };
 
 /**
@@ -244,7 +266,7 @@ dss.task.cancel = function (block, id, reason) {
   if (!t) {
     return false;
   }
-  delete dss.place.node(block).tasks[id];
+  delete dss.task.rows(block)[id];
   dss.emit('taskcancel', {
     block,
     task: id,
@@ -259,53 +281,47 @@ dss.task.cancel = function (block, id, reason) {
 /**
  * 结算到期任务：收齐结算方式为 mode、到期日不晚于今天的任务，按到期日再按生成顺序逐条调它种类的 done。
  * done 返回真：删任务，发 taskdone { block, task, kind }；否则到期日改为明天，发 taskblocked { block, task, kind }。
- * 种类未登记的任务留着不结算，每个种类只告警一次。
+ * 种类未登记的任务留着不结算，每个种类只告警一次（经 dss.task.checkKinds）。
  * @param {'day'|'month'} mode day 事件传 'day'，month 事件传 'month'
  * @returns {number} 本次完成并删掉的任务数
  */
 dss.task.settle = function (mode) {
   const today = dss.time.day;
-  const due = [];
-  for (const t of dss.task.all()) {
+  dss.task.checkKinds();
+  const due = dss.task.all().filter((t) => {
     const kindDef = dss.task.def(t.kind);
-    if (!kindDef) {
-      dss.warnOnce('task:' + t.kind, '[dss.task] 任务种类未登记，留着不结算：' + t.kind);
-      continue;
-    }
-    if (kindDef.settle === mode && t.endDay <= today) {
-      due.push(t);
-    }
-  }
+    return !!kindDef && kindDef.settle === mode && t.endDay <= today;
+  });
   // 稳定排序：到期日相同的保持收集顺序（区块登记顺序，区内 id 生成顺序）
   due.sort((a, b) => a.endDay - b.endDay);
   let finished = 0;
   for (const t of due) {
-    const node = dss.place.node(t.block);
-    const live = node && node.tasks ? node.tasks[t.id] : undefined;
+    const rows = dss.task.rows(t.block);
+    const live = rows ? rows[t.id] : undefined;
     const kindDef = dss.task.def(t.kind);
     if (!live || !kindDef) {
       // 被前一条任务的到期处理取消了
       continue;
     }
-    const hit = {
+    const payload = {
       block: t.block,
       task: t.id,
       kind: t.kind,
     };
     if (kindDef.done(t.block, t.id, live)) {
-      delete node.tasks[t.id];
+      delete rows[t.id];
       finished += 1;
-      dss.emit('taskdone', hit);
+      dss.emit('taskdone', payload);
     } else {
       live.endDay = today + 1;
-      dss.emit('taskblocked', hit);
+      dss.emit('taskblocked', payload);
     }
   }
   return finished;
 };
 
 /**
- * 对任务表里种类未登记（含登记行被注释掉）的任务各告警一次。读档后调用。
+ * 对任务表里种类未登记（含登记行被注释掉）的任务各告警一次。结算前与读档后调用。
  * @returns {string[]} 任务表里出现的未登记种类（去重）
  */
 dss.task.checkKinds = function () {
@@ -345,22 +361,41 @@ dss.task.cancelAnchored = function (block, x, y) {
  * @returns {number} 改写的条数
  */
 dss.task.moveAnchor = function (block, from, to) {
-  const node = dss.place.node(block);
-  if (!node || !node.tasks) {
-    return 0;
-  }
+  const rows = dss.task.rows(block);
   let n = 0;
-  for (const id of Object.keys(node.tasks)) {
-    const t = node.tasks[id];
-    if (t.at[0] === from[0] && t.at[1] === from[1]) {
-      t.at = [to[0], to[1]];
-      n += 1;
-    }
+  for (const t of dss.task.list(block, { at: [from[0], from[1]] })) {
+    rows[t.id].at = [to[0], to[1]];
+    n += 1;
   }
   return n;
 };
 
-// —— 无人机占用（final/interfaces.md §11.4）——
+// —— 本文件共用的小件：地址、建筑、清单、拒绝结果、算力 ——
+
+/**
+ * 拼一个地址对象。本文件里要地址的地方都经它拼。
+ * @param {string} block
+ * @param {number} x
+ * @param {number} y
+ * @returns {{ block: string, x: number, y: number }}
+ */
+dss.drone.addr = function (block, x, y) {
+  return {
+    block,
+    x,
+    y,
+  };
+};
+
+/**
+ * 地址上已登记的建筑。
+ * @param {{ block: string, x: number, y: number }} addr 建筑的任一占格
+ * @returns {any} dss.build.get 给出的建筑记录（block、x、y 为左上角，另有 type、obj）；没有建筑或类型未登记为 null
+ */
+dss.drone.site = function (addr) {
+  const b = dss.build.get(addr);
+  return b && dss.build.known(b.type) ? b : null;
+};
 
 /**
  * 本区块虫洞核心的容器（两种无人机都存在这里）。不 touch。
@@ -373,18 +408,58 @@ dss.drone.coreBox = function (block) {
 };
 
 /**
+ * 抄一份物品清单，去掉值为 undefined 的键（清单里 undefined 当作没有这一项）。
+ * @param {Record<string, number>} items
+ * @returns {Record<string, number>} 新对象
+ */
+dss.drone.copyItems = function (items) {
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const id of Object.keys(items || {})) {
+    if (items[id] !== undefined) {
+      out[id] = items[id];
+    }
+  }
+  return out;
+};
+
+/**
+ * 拼一个拒绝结果。dss.job.operate、dss.drone.maintain、dss.drone.upgrade 的拒绝都经它拼。
+ * @param {string} reason 拒绝原因
+ * @param {object} [extra] 附带的键（如 { collected }、{ overflow, collected }），排在 reason 之后
+ * @returns {any} { ok: false, reason, ...extra }
+ */
+dss.drone.refusal = function (reason, extra) {
+  return {
+    ok: false,
+    reason,
+    ...extra,
+  };
+};
+
+/**
+ * 当场花本月算力（用途 'drone'）。维护与升级都经它花。
+ * @param {number} tokens 要花的算力；不是正数时不花、直接算花成
+ * @returns {boolean} 花成（或不用花）为 true；本月算力不够为 false
+ */
+dss.drone.payTokens = function (tokens) {
+  if (!(tokens > 0)) {
+    return true;
+  }
+  return !!dss.compute.spend(tokens, 'drone');
+};
+
+// —— 无人机占用（final/interfaces.md §11.4）——
+
+/**
  * 任务锚格上建筑的类型。
  * @param {string} block
  * @param {[number, number]} at 任务的锚格
  * @returns {string|null} 锚格上没有建筑或类型未登记为 null（这样的任务不计无人机占用）
  */
 dss.drone.anchorType = function (block, at) {
-  const b = dss.build.get({
-    block,
-    x: at[0],
-    y: at[1],
-  });
-  return b && dss.build.known(b.type) ? b.type : null;
+  const b = dss.drone.site(dss.drone.addr(block, at[0], at[1]));
+  return b ? b.type : null;
 };
 
 /**
@@ -418,18 +493,71 @@ dss.drone.cargoNeed = function (type, items) {
   if (dss.build.field(type, 'core')) {
     return 0;
   }
-  let n = 0;
-  for (const id of Object.keys(items)) {
-    const v = items[id];
-    if (v === undefined) {
-      continue;
-    }
-    if (!Number.isInteger(v) || v < 0) {
+  const counted = dss.drone.copyItems(items);
+  let pieces = 0;
+  for (const id of Object.keys(counted)) {
+    if (!Number.isInteger(counted[id]) || counted[id] < 0) {
       throw new RangeError('[dss.drone] 清单里的数量须为非负整数：' + id);
     }
-    n += v;
+    pieces += counted[id];
   }
-  return Math.max(1, Math.ceil(n / Math.max(1, dss.build.field(type, 'buildDays'))));
+  return Math.max(1, Math.ceil(pieces / Math.max(1, dss.build.field(type, 'buildDays'))));
+};
+
+/**
+ * 拼一种无人机在本区块的 { total, used, free }：total＝核心容器里 item 的个数；free＝max(0, total - used)，used 可以多于 total。不 touch。
+ * @param {string} block
+ * @param {string} item 无人机的物品 ID
+ * @param {number} used 已派生好的占用数
+ * @returns {{ total: number, used: number, free: number }}
+ */
+dss.drone.fleet = function (block, item, used) {
+  const box = dss.drone.coreBox(block);
+  const total = box ? dss.item.count(box, item) : 0;
+  return {
+    total,
+    used,
+    free: Math.max(0, total - used),
+  };
+};
+
+/**
+ * 本区块任务占用的无人机数：种类定义的 flag 为真的任务，按锚建筑类型逐条调 need 求和。
+ * 种类未登记、锚格没有建筑或建筑类型未登记的任务不计。
+ * @param {string} block
+ * @param {'work'|'cargo'} flag 任务种类定义里的占用开关
+ * @param {(type: string) => number} need 一条任务按锚建筑类型要几架
+ * @returns {number}
+ */
+dss.drone.taskNeed = function (block, flag, need) {
+  let sum = 0;
+  for (const t of dss.task.list(block)) {
+    const kindDef = dss.task.def(t.kind);
+    if (!kindDef || !kindDef[flag]) {
+      continue;
+    }
+    const type = dss.drone.anchorType(block, t.at);
+    if (type !== null) {
+      sum += need(type);
+    }
+  }
+  return sum;
+};
+
+/**
+ * 本区块进行中的作业（今天 < job.end）占用的货运无人机数：按 job.in 的 cargoNeed 求和。建筑类型未登记的不计。
+ * @param {string} block
+ * @returns {number}
+ */
+dss.drone.jobNeed = function (block) {
+  let sum = 0;
+  for (const b of dss.build.list({ block })) {
+    const job = b.obj.job;
+    if (job && dss.time.day < job.end && dss.build.known(b.type)) {
+      sum += dss.drone.cargoNeed(b.type, job.in);
+    }
+  }
+  return sum;
 };
 
 /**
@@ -440,24 +568,8 @@ dss.drone.cargoNeed = function (type, items) {
  * @returns {{ total: number, used: number, free: number }}
  */
 dss.drone.work = function (block) {
-  const c = dss.drone.coreBox(block);
-  const total = c ? dss.item.count(c, dss.cfg.workDroneItem) : 0;
-  let used = 0;
-  for (const t of dss.task.list(block)) {
-    const kindDef = dss.task.def(t.kind);
-    if (!kindDef || !kindDef.work) {
-      continue;
-    }
-    const type = dss.drone.anchorType(block, t.at);
-    if (type !== null) {
-      used += dss.drone.workNeed(type);
-    }
-  }
-  return {
-    total,
-    used,
-    free: Math.max(0, total - used),
-  };
+  const used = dss.drone.taskNeed(block, 'work', (type) => dss.drone.workNeed(type));
+  return dss.drone.fleet(block, dss.cfg.workDroneItem, used);
 };
 
 /**
@@ -469,30 +581,8 @@ dss.drone.work = function (block) {
  * @returns {{ total: number, used: number, free: number }}
  */
 dss.drone.cargo = function (block) {
-  const c = dss.drone.coreBox(block);
-  const total = c ? dss.item.count(c, dss.cfg.cargoDroneItem) : 0;
-  let used = 0;
-  for (const t of dss.task.list(block)) {
-    const kindDef = dss.task.def(t.kind);
-    if (!kindDef || !kindDef.cargo) {
-      continue;
-    }
-    const type = dss.drone.anchorType(block, t.at);
-    if (type !== null) {
-      used += dss.drone.cargoNeed(type, dss.build.field(type, 'cost'));
-    }
-  }
-  for (const b of dss.build.list({ block })) {
-    const job = b.obj.job;
-    if (job && dss.time.day < job.end && dss.build.known(b.type)) {
-      used += dss.drone.cargoNeed(b.type, job.in);
-    }
-  }
-  return {
-    total,
-    used,
-    free: Math.max(0, total - used),
-  };
+  const byTasks = dss.drone.taskNeed(block, 'cargo', (type) => dss.drone.cargoNeed(type, dss.build.field(type, 'cost')));
+  return dss.drone.fleet(block, dss.cfg.cargoDroneItem, byTasks + dss.drone.jobNeed(block));
 };
 
 // —— 四种任务的到期处理（签名同任务种类定义的 done；登记行经 dss.drone 转调，重赋值即生效）——
@@ -505,11 +595,7 @@ dss.drone.cargo = function (block) {
  * @returns {boolean} 恒为 true（任务完成）
  */
 dss.drone.doneBuild = function (block, id, task) {
-  dss.build.finish({
-    block,
-    x: task.at[0],
-    y: task.at[1],
-  });
+  dss.build.finish(dss.drone.addr(block, task.at[0], task.at[1]));
   return true;
 };
 
@@ -535,11 +621,7 @@ dss.drone.doneScan = function (block, id, task) {
  * @returns {boolean} 恒为 true（任务完成）
  */
 dss.drone.doneMaintain = function (block, id, task) {
-  dss.build.maintain({
-    block,
-    x: task.at[0],
-    y: task.at[1],
-  });
+  dss.build.maintain(dss.drone.addr(block, task.at[0], task.at[1]));
   return true;
 };
 
@@ -551,11 +633,7 @@ dss.drone.doneMaintain = function (block, id, task) {
  * @returns {boolean} 恒为 true（任务完成）
  */
 dss.drone.doneUpgrade = function (block, id, task) {
-  dss.build.finishUpgrade({
-    block,
-    x: task.at[0],
-    y: task.at[1],
-  });
+  dss.build.finishUpgrade(dss.drone.addr(block, task.at[0], task.at[1]));
   return true;
 };
 
@@ -670,9 +748,10 @@ dss.job.monthEnd = function (day) {
  * 核心＝本区块虫洞核心的容器；今天＝dss.time.day。检查顺序与拒绝原因 reason：
  *  1. 'no_building'：addr 上没有建筑或类型未登记；'not_ready'：还是工地。
  *  2. 'busy'：有作业且还没到结束日。
- *  3. 取货（有已结束的作业时）：'no_room'：核心放不下这一单的产出（附 overflow，作业原样留着）；
+ *  3. 取货（有已结束的作业时，dss.job.collectFrom）：'no_room'：核心放不下这一单的产出（附 overflow，作业原样留着）；
  *     放得下就整单放进核心、删掉作业、发 jobcollect { block, x, y, type, items }。
  *  4. 'no_recipe'：这种机器没有配方（刚取过货时告警一次，配方行可能被注释掉了）。
+ *  5. 到 8. 补货开工（dss.job.startOn）：
  *  5. 'not_working'：机器停工（如磨损）。
  *  5b. 'no_yield'：dss.build.yieldOut 给出 null（R1 内容不会出现：采矿机至少一格带矿脉，矿不耗尽；后人改地板或 yieldTag 时兜底）。
  *  6. 'missing_items'：核心里原料不够。
@@ -687,100 +766,109 @@ dss.job.monthEnd = function (day) {
  *   { ok: false, reason: 'no_recipe'|'not_working'|'no_yield'|'missing_items'|'no_drone'|'compute', collected }
  */
 dss.job.operate = function (addr) {
-  const b = dss.build.get(addr);
-  if (!b || !dss.build.known(b.type)) {
-    return {
-      ok: false,
-      reason: 'no_building',
-    };
+  const b = dss.drone.site(addr);
+  if (!b) {
+    return dss.drone.refusal('no_building');
   }
-  const here = {
-    block: b.block,
-    x: b.x,
-    y: b.y,
-  };
-  if (!dss.build.isBuilt(here)) {
-    return {
-      ok: false,
-      reason: 'not_ready',
-    };
+  if (!dss.build.isBuilt(dss.drone.addr(b.block, b.x, b.y))) {
+    return dss.drone.refusal('not_ready');
   }
-  const today = dss.time.day;
-  const obj = b.obj;
-  if (obj.job && today < obj.job.end) {
-    return {
-      ok: false,
-      reason: 'busy',
-    };
+  const hadJob = !!b.obj.job;
+  if (hadJob && dss.time.day < b.obj.job.end) {
+    return dss.drone.refusal('busy');
   }
-  const c = dss.drone.coreBox(b.block);
-  const hadJob = !!obj.job;
-  let collected = {};
-  if (hadJob) {
-    const done = obj.job.out;
-    const overflow = c ? dss.item.addMany(c, done, { dryRun: true }) : dss.drone.demand(done);
-    if (!c || Object.keys(overflow).length > 0) {
-      return {
-        ok: false,
-        reason: 'no_room',
-        overflow,
-        collected: {},
-      };
-    }
-    dss.item.addMany(c, done);
-    delete obj.job;
-    collected = dss.drone.demand(done);
-    dss.emit('jobcollect', {
-      ...here,
-      type: b.type,
-      items: dss.drone.demand(done),
-    });
+  const got = dss.job.collectFrom(b);
+  if (!got.ok) {
+    return got;
   }
-  const refuse = (reason) => ({
-    ok: false,
-    reason,
-    collected,
-  });
-  const r = dss.recipe.of(b.type);
-  if (!r) {
+  const recipe = dss.recipe.of(b.type);
+  if (!recipe) {
     if (hadJob) {
       dss.warnOnce('recipe:' + b.type, '[dss.recipe] 机器没有配方，只取货不开工：' + b.type);
     }
-    return refuse('no_recipe');
+    return dss.drone.refusal('no_recipe', { collected: got.collected });
   }
+  return dss.job.startOn(b, recipe, got.collected);
+};
+
+/**
+ * dss.job.operate 的取货段（全有或全无）：把机器里那一单作业的产出整单放进本区块核心，删掉作业，发 jobcollect { block, x, y, type, items }。
+ * 不查作业到没到结束日（operate 先查过 'busy'）；机器没有作业时什么都不做。
+ * @param {any} b dss.drone.site 给出的建筑记录
+ * @returns {any} 取到（或没有作业）{ ok: true, collected }；核心放不下或区块没有核心 { ok: false, reason: 'no_room', overflow, collected: {} }，作业原样留着
+ */
+dss.job.collectFrom = function (b) {
+  const job = b.obj.job;
+  if (!job) {
+    return {
+      ok: true,
+      collected: {},
+    };
+  }
+  const box = dss.drone.coreBox(b.block);
+  const overflow = box ? dss.item.addMany(box, job.out, { dryRun: true }) : dss.drone.copyItems(job.out);
+  if (!box || Object.keys(overflow).length > 0) {
+    return dss.drone.refusal('no_room', { overflow, collected: {} });
+  }
+  dss.item.addMany(box, job.out);
+  delete b.obj.job;
+  dss.emit('jobcollect', {
+    ...dss.drone.addr(b.block, b.x, b.y),
+    type: b.type,
+    items: dss.drone.copyItems(job.out),
+  });
+  return {
+    ok: true,
+    collected: dss.drone.copyItems(job.out),
+  };
+};
+
+/**
+ * dss.job.operate 的补货开工段（全有或全无）：依次查停工、按格产出、原料、货运无人机、预支算力（operate 的第 5 到 8 步），
+ * 都过了就从核心扣原料、把 { start, end, in, out } 写进建筑状态的 job、发 jobstart { block, x, y, type, start, end, in, out }。
+ * @param {any} b dss.drone.site 给出的建筑记录（已建成、没有作业）
+ * @param {any} recipe 这台机器的配方定义
+ * @param {Record<string, number>} collected 取货段取到的东西，原样带进返回值
+ * @returns {any} 成功 { ok: true, collected, end }；被拒 { ok: false, reason: 'not_working'|'no_yield'|'missing_items'|'no_drone'|'compute', collected }
+ */
+dss.job.startOn = function (b, recipe, collected) {
+  const here = dss.drone.addr(b.block, b.x, b.y);
+  const refuse = (reason) => dss.drone.refusal(reason, { collected });
   if (!dss.build.isWorking(here)) {
     return refuse('not_working');
   }
-  const out = dss.build.yieldOut(here, r.out);
+  const out = dss.build.yieldOut(here, recipe.out);
   if (out === null) {
     return refuse('no_yield');
   }
-  if (!c || !dss.item.has(c, r.in)) {
+  const box = dss.drone.coreBox(b.block);
+  if (!box || !dss.item.has(box, recipe.in)) {
     return refuse('missing_items');
   }
-  if (dss.drone.cargo(b.block).free < dss.drone.cargoNeed(b.type, r.in)) {
+  if (dss.drone.cargo(b.block).free < dss.drone.cargoNeed(b.type, recipe.in)) {
     return refuse('no_drone');
   }
-  if (r.tokens > 0 && !dss.compute.plan(r.tokens, 'job')) {
+  if (recipe.tokens > 0 && !dss.compute.plan(recipe.tokens, 'job')) {
     return refuse('compute');
   }
-  dss.item.take(c, r.in);
-  const end = r.mode === 'timer'
-    ? today + Math.max(1, Math.ceil(r.days * dss.build.distanceFactor(b.block, b.x, b.y)))
-    : dss.job.monthEnd(today);
-  obj.job = {
-    start: today,
+  dss.item.take(box, recipe.in);
+  const start = dss.time.day;
+  const end = recipe.mode === 'timer'
+    ? start + Math.max(1, Math.ceil(recipe.days * dss.build.distanceFactor(b.block, b.x, b.y)))
+    : dss.job.monthEnd(start);
+  b.obj.job = {
+    start,
     end,
-    in: dss.drone.demand(r.in),
+    in: dss.drone.copyItems(recipe.in),
     out,
   };
   dss.emit('jobstart', {
     ...here,
     type: b.type,
-    start: today,
+    start,
     end,
-    in: dss.drone.demand(r.in),
-    out: dss.drone.demand(out),
+    in: dss.drone.copyItems(recipe.in),
+    out: dss.drone.copyItems(out),
   });
   return {
     ok: true,
@@ -796,11 +884,8 @@ dss.job.operate = function (addr) {
  */
 dss.job.progress = function (addr) {
   const b = dss.build.get(addr);
-  if (!b || !b.obj.job) {
-    return null;
-  }
-  const job = b.obj.job;
-  return Math.min(1, Math.max(0, (dss.time.day - job.start) / (job.end - job.start)));
+  const job = b ? b.obj.job : undefined;
+  return job ? dss.task.elapsed(job.start, job.end) : null;
 };
 
 /**
@@ -815,11 +900,9 @@ dss.job.announce = function () {
     if (job && job.end === dss.time.day) {
       n += 1;
       dss.emit('jobdone', {
-        block: b.block,
-        x: b.x,
-        y: b.y,
+        ...dss.drone.addr(b.block, b.x, b.y),
         type: b.type,
-        out: dss.drone.demand(job.out),
+        out: dss.drone.copyItems(job.out),
       });
     }
   }
@@ -829,30 +912,14 @@ dss.job.announce = function () {
 // —— 维护与升级（final/interfaces.md §11.4）——
 
 /**
- * 抄一份物品清单，去掉值为 undefined 的键（需求单里 undefined 当作没有这一项）。
- * @param {Record<string, number>} items
- * @returns {Record<string, number>} 新对象
- */
-dss.drone.demand = function (items) {
-  /** @type {Record<string, number>} */
-  const out = {};
-  for (const id of Object.keys(items || {})) {
-    if (items[id] !== undefined) {
-      out[id] = items[id];
-    }
-  }
-  return out;
-};
-
-/**
  * 维护任务要几天：max(1, ceil(建造工期 × dss.cfg.maintainDaysPercent ÷ 100))，建造工期取 dss.build.buildDays（已含距离系数）。
  * 用整数百分比，免得 70 × 0.1 这类浮点误差多算一天。不 touch。
  * @param {{ block: string, x: number, y: number }} addr 机器的任一占格；没有建筑或类型未登记 throw Error
  * @returns {number} 不小于 1 的整数
  */
 dss.drone.maintainDays = function (addr) {
-  const b = dss.build.get(addr);
-  if (!b || !dss.build.known(b.type)) {
+  const b = dss.drone.site(addr);
+  if (!b) {
     throw new Error('[dss.drone] maintainDays 的地址上没有已登记的建筑');
   }
   return Math.max(1, Math.ceil(dss.build.buildDays(b.block, b.type, b.x, b.y) * dss.cfg.maintainDaysPercent / 100));
@@ -869,34 +936,25 @@ dss.drone.maintainDays = function (addr) {
  * @returns {{ ok: true, task: string } | { ok: false, reason: 'no_building'|'not_ready'|'no_wear'|'already'|'no_work_drone'|'compute' }}
  */
 dss.drone.maintain = function (addr) {
-  const refuse = (reason) => ({
-    ok: false,
-    reason,
-  });
-  const b = dss.build.get(addr);
-  if (!b || !dss.build.known(b.type)) {
-    return refuse('no_building');
+  const b = dss.drone.site(addr);
+  if (!b) {
+    return dss.drone.refusal('no_building');
   }
-  const here = {
-    block: b.block,
-    x: b.x,
-    y: b.y,
-  };
+  const here = dss.drone.addr(b.block, b.x, b.y);
   if (!dss.build.isBuilt(here)) {
-    return refuse('not_ready');
+    return dss.drone.refusal('not_ready');
   }
   if (dss.build.field(b.type, 'hp') === 0) {
-    return refuse('no_wear');
+    return dss.drone.refusal('no_wear');
   }
   if (dss.task.list(b.block, { kind: 'maintain', at: [b.x, b.y] }).length > 0) {
-    return refuse('already');
+    return dss.drone.refusal('already');
   }
   if (dss.drone.work(b.block).free < dss.drone.workNeed(b.type)) {
-    return refuse('no_work_drone');
+    return dss.drone.refusal('no_work_drone');
   }
-  const tokens = Math.ceil(dss.build.field(b.type, 'buildDays') * dss.cfg.maintainTokensPerDay);
-  if (tokens > 0 && !dss.compute.spend(tokens, 'drone')) {
-    return refuse('compute');
+  if (!dss.drone.payTokens(Math.ceil(dss.build.field(b.type, 'buildDays') * dss.cfg.maintainTokensPerDay))) {
+    return dss.drone.refusal('compute');
   }
   const task = dss.task.add(b.block, {
     kind: 'maintain',
@@ -910,9 +968,30 @@ dss.drone.maintain = function (addr) {
 };
 
 /**
+ * 校验一种建筑的升级定义并给出读条天数。定义写错就 throw，免得花完算力、付完材料才发现排不了任务。
+ * @param {string} type 写了 upgrade 的建筑类型
+ * @returns {number} upgrade.days（正整数）
+ *   upgrade.to 写了却未登记、或它的 w/h/slots 与原类型不同 throw Error；upgrade.days 不是正整数 throw RangeError。
+ */
+dss.drone.upgradeDays = function (type) {
+  const to = dss.build.field(type, 'upgrade.to');
+  if (to) {
+    const same = ['w', 'h', 'slots'].every((k) => dss.build.field(to, k) === dss.build.field(type, k));
+    if (!dss.build.known(to) || !same) {
+      throw new Error('[dss.drone] 升级目标未登记或尺寸、格数与原建筑不同：' + type + ' → ' + String(to));
+    }
+  }
+  const days = dss.build.field(type, 'upgrade.days');
+  if (!Number.isInteger(days) || days < 1) {
+    throw new RangeError('[dss.drone] upgrade.days 须为正整数：' + type);
+  }
+  return days;
+};
+
+/**
  * 升级建筑，含修舱段（全有或全无）。读建筑定义的 upgrade（cost、tokens、days、to）。检查顺序与拒绝原因 reason：
  *  1. 'no_building'：没有建筑或类型未登记；'no_upgrade'：这种建筑没写 upgrade；'not_ready'：还是工地。
- *  2. 定义写错 throw：upgrade.to 写了却未登记、或它的 w/h/slots 与原类型不同 throw Error；upgrade.days 不是正整数 throw RangeError。
+ *  2. 定义写错 throw（dss.drone.upgradeDays）：upgrade.to 写了却未登记、或它的 w/h/slots 与原类型不同 throw Error；upgrade.days 不是正整数 throw RangeError。
  *  3. 'not_open'：区块没开。
  *  4. 'already'：它已经有一条升级任务。
  *  5. 'no_source'：要材料却没给 from。
@@ -926,68 +1005,48 @@ dss.drone.maintain = function (addr) {
  * @returns {{ ok: true, task: string } | { ok: false, reason: string }}
  */
 dss.drone.upgrade = function (addr, from) {
-  const refuse = (reason) => ({
-    ok: false,
-    reason,
-  });
-  const b = dss.build.get(addr);
-  if (!b || !dss.build.known(b.type)) {
-    return refuse('no_building');
+  const b = dss.drone.site(addr);
+  if (!b) {
+    return dss.drone.refusal('no_building');
   }
   if (!dss.build.field(b.type, 'upgrade')) {
-    return refuse('no_upgrade');
+    return dss.drone.refusal('no_upgrade');
   }
-  const here = {
-    block: b.block,
-    x: b.x,
-    y: b.y,
-  };
-  if (!dss.build.isBuilt(here)) {
-    return refuse('not_ready');
+  if (!dss.build.isBuilt(dss.drone.addr(b.block, b.x, b.y))) {
+    return dss.drone.refusal('not_ready');
   }
-  const to = dss.build.field(b.type, 'upgrade.to');
-  if (to) {
-    const same = ['w', 'h', 'slots'].every((k) => dss.build.field(to, k) === dss.build.field(b.type, k));
-    if (!dss.build.known(to) || !same) {
-      throw new Error('[dss.drone] 升级目标未登记或尺寸、格数与原建筑不同：' + b.type + ' → ' + String(to));
-    }
-  }
-  const days = dss.build.field(b.type, 'upgrade.days');
-  if (!Number.isInteger(days) || days < 1) {
-    throw new RangeError('[dss.drone] upgrade.days 须为正整数：' + b.type);
-  }
+  const days = dss.drone.upgradeDays(b.type);
   if (dss.place.state(b.block) !== 'open') {
-    return refuse('not_open');
+    return dss.drone.refusal('not_open');
   }
   if (dss.task.list(b.block, { kind: 'upgrade', at: [b.x, b.y] }).length > 0) {
-    return refuse('already');
+    return dss.drone.refusal('already');
   }
-  const cost = dss.drone.demand(dss.build.field(b.type, 'upgrade.cost'));
+  const cost = dss.drone.copyItems(dss.build.field(b.type, 'upgrade.cost'));
   const paid = Object.keys(cost).length > 0;
   const dst = {
     block: b.block,
   };
   if (paid) {
     if (!from) {
-      return refuse('no_source');
+      return dss.drone.refusal('no_source');
     }
     const dry = dss.wormhole.send(from, dst, cost, { purpose: 'upgrade', dryRun: true });
     if (!dry.ok) {
-      return refuse(dry.reason);
+      return dss.drone.refusal(dry.reason);
     }
   }
   if (dss.drone.work(b.block).free < dss.drone.workNeed(b.type)) {
-    return refuse('no_work_drone');
+    return dss.drone.refusal('no_work_drone');
   }
-  const tokens = dss.build.field(b.type, 'upgrade.tokens');
-  if (tokens > 0 && !dss.compute.spend(tokens, 'drone')) {
-    return refuse('compute');
+  if (!dss.drone.payTokens(dss.build.field(b.type, 'upgrade.tokens'))) {
+    return dss.drone.refusal('compute');
   }
   if (paid) {
     const sent = dss.wormhole.send(from, dst, cost, { purpose: 'upgrade' });
     if (!sent.ok) {
       // 试算刚通过、正式却被拒：不该发生；不排任务，把原因交回调用方
-      return refuse(sent.reason);
+      return dss.drone.refusal(sent.reason);
     }
   }
   const task = dss.task.add(b.block, {
