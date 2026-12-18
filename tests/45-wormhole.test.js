@@ -78,6 +78,11 @@ scenario('@P0', '每个已开区块恰有一座虫洞核心且不可拆毁的建
   assert.deepEqual(plain(dss.build.remove(at('b', 20, 20))), { ok: false, reason: 'no_building' });
   assert.deepEqual(fx.events('unbuild'), []);
   assert.equal(dss.place.node('a'), undefined);
+  assert.equal(dss.wormhole.isCore(at('b', 20, 20)), false);
+  dss.build.set('seg_t', 'core', 0);
+  assert.equal(dss.wormhole.isCore(at('b', 4, 0)), false);
+  assert.equal(dss.build.move(at('b', 9, 9), 8, 7).ok, true);
+  assert.deepEqual(plain(dss.wormhole.coreOf('b')), { block: 'b', x: 8, y: 7 });
 });
 
 scenario('@P0', '跨区块运费按地点树跳数', () => {

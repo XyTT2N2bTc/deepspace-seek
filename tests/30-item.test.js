@@ -38,6 +38,10 @@ scenario('@P0', '框架物品在载入时登记', () => {
   assert.equal(dss.cfg.unpackYield, 900);
   assert.equal(dss.cfg.stackMax, 999);
   assert.equal(dss.item.known('nope'), false);
+  assert.throws(() => dss.item.register('bad', { stack: 0 }), { name: 'RangeError' });
+  assert.equal(dss.item.known('bad'), false);
+  dss.item.set('ore', 'stack', 1);
+  assert.equal(dss.item.get('ore').stack, 1);
   assert.deepEqual(plain(dss.item.ids()), ['energy_block', 'cargo_drone', 'work_drone', 'ore', 'metal']);
 });
 
@@ -52,6 +56,8 @@ scenario('@P0', '容器先补同种堆再占空格', () => {
   assert.throws(() => dss.item.add(c, 'ore', -1), { name: 'RangeError' });
   assert.throws(() => dss.item.add(c, 'ore', 1.5), { name: 'RangeError' });
   assert.throws(() => dss.item.container(-1), { name: 'RangeError' });
+  assert.deepEqual(plain(dss.item.container(0)), { slots: 0, items: [] });
+  assert.throws(() => dss.item.count({ items: '' }, 'ore'), { name: 'TypeError' });
 });
 
 scenario('@P0', '未登记物品按 stackMax 堆叠且只告警一次', () => {

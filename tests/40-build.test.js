@@ -464,16 +464,18 @@ function scenarios() {
       assert.equal(Object.prototype.hasOwnProperty.call(tpl, k), false, k);
     }
     assert.equal(dss.tag.has('no_remove_block'), true);
-    build.register('box', { template: true, cat: 'logistics', slots: 4 });
+    const box = build.register('box', { template: true, cat: 'logistics', slots: 4 });
+    assert.equal(box, build.registry.get('box'));
     assert.deepEqual(plain(build.def('box')), { id: 'box', template: true, cat: 'logistics', slots: 4 });
     assert.throws(() => build.register('bad', { cat: 'magic' }), { name: 'TypeError' });
     assert.throws(() => build.register('bad2', { cat: 'decor', w: 0, h: 1 }), { name: 'TypeError' });
     assert.throws(() => build.register('bad3', { cat: 'decor', w: 1, h: 1, upgrade: 3 }), { name: 'TypeError' });
     assert.throws(() => build.register('bad4', { cat: 'decor', yieldTag: 3 }), { name: 'TypeError' });
     assert.equal(build.known('bad'), false);
+    assert.throws(() => build.register('bad_days', { upgrade: { days: 0, to: null } }), { name: 'TypeError' });
     assert.equal(build.extend('building_template', 'deco_x', { cat: 'decor', comfort: 3 }).comfort, 3);
     assert.equal(build.known('deco_x'), true);
-    assert.ok(build.ids().includes('deco_x'));
+    assert.deepEqual(plain(build.ids()), ['building_template', 'core_t', 'mill', 'box', 'deco_x']);
   });
 
   scenario('@P0', '没写的字段经唯一入口读作零值', () => {
@@ -608,6 +610,9 @@ function scenarios() {
       fx.tagsAtCell('b', x, y, ['floor', 'rock']);
     }
     assert.equal(dss.build.yieldCount(at('b', 20, 20)), 1);
+    fx.tagsAtCell('b', 21, 21, ['floor', 'rock']);
+    fx.tagsAtCell('b', 21, 20, null);
+    assert.deepEqual(plain(dss.build.yieldCells(at('b', 20, 20))), [[21, 20]]);
     assert.equal(dss.build.yieldCount(at('b', 0, 0)), 0);
   });
 
@@ -667,6 +672,8 @@ function scenarios() {
     });
     assert.deepEqual(plain(build.source('box2')), { from: 'building_template', fields: ['cat', 'cost'] });
     assert.equal(build.source('building_template').from, null);
+    build.source('box2').fields.pop();
+    assert.deepEqual(plain(build.source('box2').fields), ['cat', 'cost']);
     assert.equal(build.source('nope'), undefined);
     build.extend('box2', 'box3', {
       cost: {
@@ -695,6 +702,7 @@ function scenarios() {
     assert.equal(build.def('mill'), build.def('mill'));
     build.def('mill').hp = 99;
     build.recompute('mill');
+    assert.throws(() => build.recompute('missing'), { name: 'Error', message: /\[dss\.build\]/ });
     assert.equal(build.def('mill').hp, 5);
     build.def('mill').hp = 99;
     dss.emit('load', { version: 1 });
@@ -740,6 +748,7 @@ function scenarios() {
     assert.equal(dss.build.get(at('b', 4, 0)), null);
     assert.equal(dss.build.isWorking(at('b', 4, 0)), false);
     assert.equal(dss.build.isBuilt(at('b', 4, 0)), false);
+    assert.throws(() => dss.build.get(at('b', 4, 0.5)), { name: 'TypeError', message: /\[dss\.build\]/ });
   });
 
   scenario('@P0', '非免费放置成为工地并按到核心的距离排工期', () => {
@@ -763,6 +772,7 @@ function scenarios() {
     assert.deepEqual(fx.events('buildready'), [{ block: 'b', x: 0, y: 0, type: 'mill' }]);
     assert.equal(dss.build.finish(at('b', 1, 1)), false);
     assert.equal(dss.build.finish(at('b', 5, 5)), false);
+    assert.equal(dss.build.setStop(at('b', 5, 5), 'build', false), false);
     assert.equal(dss.build.distanceFactor('b', 73, 9), 2);
     assert.equal(dss.build.buildDays('b', 'mill', 73, 9), 4);
     assert.equal(dss.build.distanceFactor('a', 4, 4), 1);
@@ -857,6 +867,11 @@ function scenarios() {
     assert.equal(dss.item.count(fx.core('b'), 'ore'), 0);
     assert.deepEqual(fx.events('wormhole'), []);
     assert.deepEqual(fx.calls.spend, [[1, 'build']]);
+    dss.item.add(fx.core('b'), 'ore', 2);
+    dss.compute.spend = () => dss.item.remove(fx.core('b'), 'ore', 2);
+    assert.throws(() => dss.build.place('b', 'mill', 4, 0, { from: core }), /\[dss\.build\].*正式取料失败/);
+    assert.equal(dss.build.get(at('b', 4, 0)), null);
+    assert.equal(fx.calls.taskAdd.length, 1);
   });
 
   scenario('@P0', '非免费放置检查两种无人机且建核心不检查', () => {
@@ -938,6 +953,7 @@ function scenarios() {
   scenario('@P0', '拆除全额返还材料与货物到本区块核心', () => {
     const fx = world();
     const { dss } = fx;
+    assert.deepEqual(plain(dss.build.refund(at('b', 20, 20))), {});
     const mill = fx.free('b', 'mill', 0, 0);
     dss.item.add(dss.build.container(mill), 'metal', 3);
     fx.reset();
@@ -1021,6 +1037,10 @@ function scenarios() {
     assert.equal(fx.obj('b', 4, 0).hp, 2);
     assert.equal(dss.build.isWorking(mill), true);
     assert.deepEqual(fx.events('buildmaintain'), [{ block: 'b', x: 4, y: 0 }]);
+    assert.deepEqual(fx.timeline.slice(-2), [
+      { ev: 'buildstop', p: { block: 'b', x: 4, y: 0, reason: 'wear', on: false } },
+      { ev: 'buildmaintain', p: { block: 'b', x: 4, y: 0 } },
+    ]);
     assert.equal(dss.build.wear(mill, 1), true);
     assert.equal(fx.obj('b', 4, 0).hp, 1);
     assert.throws(() => dss.build.wear(mill, -1), { name: 'RangeError' });
@@ -1280,6 +1300,8 @@ function scenarios() {
     assert.equal(reason(dss.build.removeBlock('b2', to)), 'bad_target');
     assert.equal(reason(dss.build.removeBlock('b2', at('b2', 5, 5))), 'bad_target');
     assert.equal(reason(dss.build.removeBlock('a', to)), 'not_open');
+    delete dss.place.close;
+    assert.throws(() => dss.build.removeBlock('b2', to), /\[dss\.build\].*close/);
   });
 
   scenario('@P2', '带不能拆标签的区块拒绝整块拆除', () => {
