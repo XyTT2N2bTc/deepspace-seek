@@ -1,13 +1,62 @@
 // @ts-check
 // [模块职责] 块 B 算力 js/50-compute.js 的单测；载入 00-core、10-time、50-compute，dss.build 用替身（final/interfaces.md §17）。
-// [公开接口] 无（node --test 直接运行）；test 名＝tmp/plan/acceptance/B.feature 的 Scenario 标题。
+// [公开接口] 无（node --test 直接运行）；行为测试的 test 名＝tmp/plan/acceptance/B.feature 的 Scenario 标题；
+//   另有两个读源码的结构测试：邻接表「算力模块同一语义只走一条路径」与依赖检查「50-compute.js 只依赖核心、自身模块与建筑的三个读入口」。
 // [覆盖与扩展点] 算力行为变了只能追加新测试，把旧测试用 if (0) { 与 } 包起作废（0 删除）。
+//   给 js/50-compute.js 加新路径（新函数读写两根条、读建筑、发事件）时，先在下面的 PATHS 表里加一行或加一个入口名，否则邻接表测试判红。
 // [本棒未写的档] 无（P0 全完成；本块无 P1/P2）。
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { load, plain } = require('./_harness.js');
+const { load, plain, ROOT } = require('./_harness.js');
+
+/**
+ * 读 js/<name>.js 的代码行：整行注释（// 与 JSDoc）换成空行，行号不变。
+ * @param {string} name 文件名去 .js
+ * @returns {string[]}
+ */
+function codeLines(name) {
+  const text = fs.readFileSync(path.join(ROOT, 'js', name + '.js'), 'utf8');
+  return text.split('\n').map((line) => (/^\s*(\/\/|\/\*\*|\*)/.test(line) ? '' : line));
+}
+
+/**
+ * 第 i 行属于哪个公开函数：往上找最近的顶格语句开头，是 dss.<模块>.<名> = function 就取 <名>，否则算 '(顶层)'。
+ * @param {string[]} lines codeLines 的结果
+ * @param {number} i 行下标
+ * @returns {string}
+ */
+function ownerOf(lines, i) {
+  let j = i;
+  while (j > 0 && !/^[^\s}]/.test(lines[j])) {
+    j -= 1;
+  }
+  const m = /^dss\.\w+\.(\w+) = function/.exec(lines[j]);
+  return m ? m[1] : '(顶层)';
+}
+
+/**
+ * 邻接表：[语义, 这个语义在源码里的写法, 允许出现这种写法的函数（即入口）]。
+ * @type {Array<[string, RegExp, string[]]>}
+ */
+const PATHS = [
+  ['零状态与存档读入：整个换掉 state', /dss\.compute\.state\s*=(?!=)/, ['loadState']],
+  ['载入期初值与存档读入都经 loadState', /dss\.compute\.loadState\(/, ['(顶层)']],
+  ['读两根条', /dss\.compute\.state\.(spent|planned)\b(?!\s*\+?=(?!=))/, ['planned', 'spent']],
+  ['写本月已花：当场花或月结转入', /dss\.compute\.state\.spent\s*\+?=(?!=)/, ['settle', 'spend']],
+  ['写下月已预支：预支或月结归 0', /dss\.compute\.state\.planned\s*\+?=(?!=)/, ['plan', 'settle']],
+  ['读在工作的建筑', /dss\.build\./, ['sum']],
+  ['基础消耗只进每月可用', /dss\.compute\.base\(\)/, ['available']],
+  ['容量只进每月可用与挪用上限', /dss\.compute\.capacity\(\)/, ['available', 'spend']],
+  ['数量与用途的参数校验', /throw new /, ['checkCost']],
+  ['发 computespend 事件', /emit\('computespend'/, ['spend']],
+  ['发 computeplan 事件', /emit\('computeplan'/, ['plan']],
+  ['发 overdraft 事件', /emit\('overdraft'/, ['settle']],
+  ['月结只由 month 钩子调', /dss\.compute\.settle\(/, ['(顶层)']],
+];
 
 /**
  * 断言 fn 抛出指定名字的错误且消息带 [dss.compute] 前缀（vm 上下文里的错误类与本上下文不同，按 name 判）。
@@ -87,16 +136,12 @@ function stubBuild(dss, rows) {
 }
 
 /**
- * 载入并装一份「容量 capacity、基础消耗 base」的替身：一座计算阵列加一座耗算力的建筑。
- * @param {number} capacity
- * @param {number} base
+ * 载入被测模块（00-core、10-time、50-compute）并按 rows 装 dss.build 替身。
+ * @param {Parameters<typeof stubBuild>[1]} rows
  */
-function setup(capacity, base) {
+function setupRows(rows) {
   const env = load(['00-core', '10-time', '50-compute']);
-  const stub = stubBuild(env.dss, [
-    { type: 'array', working: true, fields: { compute: capacity } },
-    { type: 'eater', working: true, fields: { load: base } },
-  ]);
+  const stub = stubBuild(env.dss, rows);
   return {
     dss: env.dss,
     logs: env.logs,
@@ -104,9 +149,20 @@ function setup(capacity, base) {
   };
 }
 
+/**
+ * 载入并装一份「容量 capacity、基础消耗 base」的替身：一座计算阵列加一座耗算力的建筑。
+ * @param {number} capacity
+ * @param {number} base
+ */
+function setup(capacity, base) {
+  return setupRows([
+    { type: 'array', working: true, fields: { compute: capacity } },
+    { type: 'eater', working: true, fields: { load: base } },
+  ]);
+}
+
 test('算力容量与基础消耗只汇总在工作的建筑', () => {
-  const { dss, logs } = load(['00-core', '10-time', '50-compute']);
-  const stub = stubBuild(dss, [
+  const { dss, logs, stub } = setupRows([
     { type: 'array', working: true, fields: { compute: 10 } },
     { type: 'old_array', working: false, fields: { compute: 5 } },
     { type: 'eater', working: true, fields: { load: 3 } },
@@ -245,4 +301,35 @@ test('算力存档存本月已花与下月已预支', () => {
   // 存档提供者按登记顺序读写：time 先于 compute
   const ids = plain(b.dss.save.ids());
   assert.ok(ids.indexOf('time') >= 0 && ids.indexOf('time') < ids.indexOf('compute'));
+});
+
+test('算力模块同一语义只走一条路径', () => {
+  const lines = codeLines('50-compute');
+  for (const [what, pattern, owners] of PATHS) {
+    /** @type {Set<string>} */
+    const found = new Set();
+    lines.forEach((line, i) => {
+      if (pattern.test(line)) {
+        found.add(ownerOf(lines, i));
+      }
+    });
+    assert.deepEqual(Array.from(found).sort(), owners.slice().sort(), what);
+  }
+});
+
+test('50-compute.js 只依赖核心、自身模块与建筑的三个读入口', () => {
+  /** @type {Set<string>} */
+  const used = new Set();
+  /** @type {Set<string>} */
+  const usedBuild = new Set();
+  for (const line of codeLines('50-compute')) {
+    for (const m of line.matchAll(/\bdss\.(\w+)/g)) {
+      used.add(m[1]);
+    }
+    for (const m of line.matchAll(/\bdss\.build\.(\w+)/g)) {
+      usedBuild.add(m[1]);
+    }
+  }
+  assert.deepEqual(Array.from(used).sort(), ['build', 'compute', 'emit', 'on', 'save']);
+  assert.deepEqual(Array.from(usedBuild).sort(), ['field', 'isWorking', 'list']);
 });
