@@ -27,14 +27,20 @@ const MISSING = FILES.filter((n) => !fs.existsSync(path.join(ROOT, 'js', n + '.j
 
 /**
  * 本块写了哪几档：读 js/80-start.js 文件头「本棒未写的档」一行。
+ * 该行只有两种写法（final/handover.md）：「无（P0/P1/P2 全完成）」或「未写 P2：原因…」。
+ * 只看标签之后、第一个冒号之前的那段：标签自己含「未写」二字，冒号后的原因里也可能提到别的档，都不算。
  * @returns {{ P1: boolean, P2: boolean }}
  */
 function tiers() {
-  const head = fs.readFileSync(START, 'utf8').split('\n').find((l) => l.startsWith('// [本棒未写的档]'));
+  const label = '// [本棒未写的档]';
+  const head = fs.readFileSync(START, 'utf8').split('\n').find((l) => l.startsWith(label));
   assert.ok(head, 'js/80-start.js 文首缺「本棒未写的档」一行');
+  const said = head.slice(label.length).trim().split(/[：:]/)[0];
+  assert.ok(/^(无|未写)/.test(said), '「本棒未写的档」一行须以「无」或「未写」开头，实际：' + said);
+  const all = said.startsWith('无');
   return {
-    P1: !/未写[^。]*P1/.test(head),
-    P2: !/未写[^。]*P2/.test(head),
+    P1: all || !said.includes('P1'),
+    P2: all || !said.includes('P2'),
   };
 }
 
@@ -950,7 +956,8 @@ test('新开局预置开局设施', (t) => {
     assert.equal(dss.build.isBuilt({ block: 'station_core', x: b.x, y: b.y }), true, b.type);
   }
 
-  const corners = (type) => all.filter((b) => b.type === type).map((b) => [b.x, b.y]).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  // all 是 vm 上下文里的数组，filter、map 出来的数组原型也在那边，先用 plain 转回本上下文再比。
+  const corners = (type) => plain(all.filter((b) => b.type === type).map((b) => [b.x, b.y])).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
   assert.deepEqual(corners('damaged_segment_h'), [[14, 4], [14, 34]]);
   assert.deepEqual(corners('damaged_segment_v'), [[4, 14], [44, 14]]);
   let segCells = 0;
