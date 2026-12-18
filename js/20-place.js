@@ -4,7 +4,7 @@
 //   dss.place.register/get/has/ids/set、dss.place.list(filter)、dss.place.surfaceCount(body)、dss.place.tags(id)
 //   dss.place.generate(block)、dss.place.ground(block)、dss.place.clearGround()、dss.place.groundCache（Map：区块 id → 生成结果）
 //   dss.place.world（运行期世界树，即存档树的 world）、dss.place.path(id)、dss.place.node(id)、dss.place.touch(id)、dss.place.state(id)
-//   dss.place.open(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
+//   dss.place.reveal(id)、dss.place.open(id)、dss.place.serialize()、dss.place.deserialize(world)、dss.place.checkLayers(node)
 //   dss.place.kinds、dss.place.states、dss.place.zones（合法枚举值）、dss.place.isTagList(v)
 //   dss.floor.register/get/has/ids/set（地板种类；框架地板 plain）
 //   dss.area.register/get/has/ids/set、dss.area.list(block)
@@ -18,7 +18,7 @@
 //   - 放开某个地块特征的限制：把该标签的登记行前后各插一行斜杠星号、星号斜杠包掉（未登记标签在谓词里当作不存在）；
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 //   - 地板只由 generate 写入：本文件没有、也不要加放地板或拆地板的函数（六轮依据 9）；要换某片地板就登记一个区域。
-// [本棒未写的档] 未写 P1：dss.place.reveal（扫描揭示）；未写 P2：dss.place.close（拆区块重置）。不留占位。
+// [本棒未写的档] 未写 P2：dss.place.close（拆区块重置）。不留占位。
 // 载入期只做定义与登记，不碰 document、window、localStorage、requestAnimationFrame（final/interfaces.md §1 第 5 条）。
 
 globalThis.dss = globalThis.dss || {};
@@ -489,6 +489,26 @@ dss.place.state = function (id) {
   }
   const n = dss.place.node(id);
   return n ? n.state : def.state;
+};
+
+/**
+ * [P1] 揭示：区块 hidden → available。只做状态转换，不查扫描阵列、不收费、不计时（扫描的前提由 dss.build.scan 判）；
+ * 由 E 的 scan 任务到期时调用，剧情与测试可直接调用。
+ * 成功：touch，state 置 'available'，发 placestate { id, from: 'hidden', to: 'available' }。
+ * @param {string} id 区块 id；未登记或不是 block throw TypeError
+ * @returns {boolean} state 不是 'hidden' 返回 false、什么都不变
+ */
+dss.place.reveal = function (id) {
+  const def = dss.place.get(id);
+  if (!def || def.kind !== 'block') {
+    throw new TypeError('[dss.place] reveal 只收区块：' + String(id));
+  }
+  if (dss.place.state(id) !== 'hidden') {
+    return false;
+  }
+  dss.place.touch(id).state = 'available';
+  dss.emit('placestate', { id, from: 'hidden', to: 'available' });
+  return true;
 };
 
 /**
