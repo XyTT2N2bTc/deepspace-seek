@@ -4,6 +4,7 @@
 //   dss.save.version（整数，当前 1）、dss.save.migrations（from → 迁移函数）
 //   dss.save.migrate(from, fn)、dss.save.dump()、dss.save.restore(root)、dss.save.reset()
 //   dss.save.save()、dss.save.load()、dss.save.clear()
+//   dss.save.applyTree(world, global)（restore 与 reset 共用的装回入口）、dss.save.storage(what, who, use, absent, failed)（唯一的 localStorage 入口，异常降级）
 //   dss.save.coreSave()、dss.save.coreLoad(data)（提供者 core：{ uid }）、dss.save.autosave()（month 钩子）
 //   cfg 键：saveKey（'dss_save'）、autosaveMonthly（true）
 //   事件：save、load（本文件发出）；订阅 month
@@ -65,6 +66,21 @@ dss.save.dump = function () {
 };
 
 /**
+ * 把世界树与各提供者的数据装回运行期（restore 与 reset 共用的唯一装回入口）：dss.place.deserialize(world)，再按登记顺序对每个提供者 load(global[key])。
+ * @param {any} world 世界树；undefined＝清空（新开局）
+ * @param {Record<string, any>} global 模块键 → 数据；没有的键该提供者收到 undefined
+ * @returns {void}
+ */
+dss.save.applyTree = function (world, global) {
+  if (dss.place && dss.place.deserialize) {
+    dss.place.deserialize(world);
+  }
+  for (const key of dss.save.ids()) {
+    dss.save.get(key).load(global[key]);
+  }
+};
+
+/**
  * 把存档树装回运行期状态：先按版本依次迁移，再 dss.place.deserialize(world)，再按登记顺序对每个提供者 load(global[key])，最后发 load 事件。
  * 版本高于当前、缺某一步迁移、root 非对象或缺 global/world：console.error 并返回 false，不改任何状态。
  * @param {any} root
@@ -93,12 +109,7 @@ dss.save.restore = function (root) {
     }
     r.version = from + 1;
   }
-  if (dss.place && dss.place.deserialize) {
-    dss.place.deserialize(r.world);
-  }
-  for (const key of dss.save.ids()) {
-    dss.save.get(key).load(r.global[key]);
-  }
+  dss.save.applyTree(r.world, r.global);
   dss.emit('load', { version: dss.save.version });
   return true;
 };
@@ -108,11 +119,29 @@ dss.save.restore = function (root) {
  * @returns {void}
  */
 dss.save.reset = function () {
-  if (dss.place && dss.place.deserialize) {
-    dss.place.deserialize(undefined);
-  }
-  for (const key of dss.save.ids()) {
-    dss.save.get(key).load(undefined);
+  // 无原型的空对象：任何键（含 constructor 这类 Object.prototype 上有的名字）读出来都是 undefined
+  dss.save.applyTree(undefined, Object.create(null));
+};
+
+/**
+ * 唯一的 localStorage 入口（异常降级）：无 localStorage（node）时返回 absent；有则返回 use(localStorage)；
+ * 访问 localStorage 或 use 抛异常（QuotaExceededError、SecurityError 等）时 console.error('[dss.save] …', err)（带来源）并返回 failed，不抛出。
+ * @param {string} what 这次在做什么，写进报错，如 '写入本地存储'
+ * @param {string} who 调用方函数名，写进报错来源，如 'save'
+ * @param {(storage: any) => any} use 拿到 localStorage 后做的事
+ * @param {any} absent 无 localStorage 时的返回值
+ * @param {any} failed 抛异常时的返回值
+ * @returns {any}
+ */
+dss.save.storage = function (what, who, use, absent, failed) {
+  try {
+    if (typeof localStorage === 'undefined') {
+      return absent;
+    }
+    return use(localStorage);
+  } catch (err) {
+    console.error('[dss.save] ' + what + '失败（来源 js/90-save.js ' + who + '）', err);
+    return failed;
   }
 };
 
@@ -124,16 +153,16 @@ dss.save.reset = function () {
  */
 dss.save.save = function () {
   const root = dss.save.dump();
-  try {
-    if (typeof localStorage === 'undefined') {
-      return root;
-    }
-    localStorage.setItem(dss.cfg.saveKey, JSON.stringify(root));
-  } catch (err) {
-    console.error('[dss.save] 写入本地存储失败（来源 js/90-save.js save）', err);
+  const wrote = dss.save.storage('写入本地存储', 'save', function (storage) {
+    storage.setItem(dss.cfg.saveKey, JSON.stringify(root));
+    return true;
+  }, undefined, false);
+  if (wrote === false) {
     return null;
   }
-  dss.emit('save', { version: root.version });
+  if (wrote === true) {
+    dss.emit('save', { version: root.version });
+  }
   return root;
 };
 
@@ -144,16 +173,9 @@ dss.save.save = function () {
  * @returns {boolean} restore 的结果
  */
 dss.save.load = function () {
-  let raw;
-  try {
-    if (typeof localStorage === 'undefined') {
-      return false;
-    }
-    raw = localStorage.getItem(dss.cfg.saveKey);
-  } catch (err) {
-    console.error('[dss.save] 读取本地存储失败（来源 js/90-save.js load）', err);
-    return false;
-  }
+  const raw = dss.save.storage('读取本地存储', 'load', function (storage) {
+    return storage.getItem(dss.cfg.saveKey);
+  }, null, null);
   if (raw === null || raw === undefined) {
     return false;
   }
@@ -161,11 +183,9 @@ dss.save.load = function () {
   try {
     root = JSON.parse(raw);
   } catch (err) {
-    try {
-      localStorage.setItem(dss.cfg.saveKey + '_corrupt', raw);
-    } catch (err2) {
-      console.error('[dss.save] 损坏存档另存失败（来源 js/90-save.js load）', err2);
-    }
+    dss.save.storage('损坏存档另存', 'load', function (storage) {
+      storage.setItem(dss.cfg.saveKey + '_corrupt', raw);
+    }, undefined, undefined);
     console.error('[dss.save] 存档损坏，已另存到 ' + dss.cfg.saveKey + '_corrupt（来源 js/90-save.js load）', err);
     return false;
   }
@@ -178,16 +198,10 @@ dss.save.load = function () {
  * @returns {boolean}
  */
 dss.save.clear = function () {
-  try {
-    if (typeof localStorage === 'undefined') {
-      return true;
-    }
-    localStorage.removeItem(dss.cfg.saveKey);
-  } catch (err) {
-    console.error('[dss.save] 清除本地存储失败（来源 js/90-save.js clear）', err);
-    return false;
-  }
-  return true;
+  return dss.save.storage('清除本地存储', 'clear', function (storage) {
+    storage.removeItem(dss.cfg.saveKey);
+    return true;
+  }, true, false);
 };
 
 /**
