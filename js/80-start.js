@@ -6,13 +6,14 @@
 //   - 订阅 newgame 事件（文末「新开局」一段），只调用 dss.build.place、dss.wormhole.coreOf、dss.build.container、dss.item.add、dss.avatar.teleport。
 //   本文件登记的 ID：
 //     地点 start_sector、start_system、rock_planet、station_core、rock_planet_s1 … rock_planet_s6（个数取 dss.place.surfaceCount）
-//     地板 station_deck、station_vacuum、ore_vein；区域 station_space_h、station_space_v、station_deck_h、station_deck_v、rock_planet_s1_ore
-//     标签 vein
-//     物品 ore、metal
-//     配方 metal_smelter、drone_factory、asteroid_catcher、rock_miner（配方 ID 就是机器的建筑 ID）
+//     地板 station_deck、station_vacuum、ore_vein、rare_ore_vein
+//     区域 station_space_h、station_space_v、station_deck_h、station_deck_v、rock_planet_s1_ore、rock_planet_s1_rare
+//     标签 vein、rare_vein
+//     物品 ore、metal、rare_ore、rare_metal
+//     配方 metal_smelter、drone_factory、asteroid_catcher、rock_miner、refinery（配方 ID 就是机器的建筑 ID）
 //     建筑 wormhole_core、solar_panel、drone_factory、asteroid_catcher、metal_smelter、basic_compute_array、basic_scan_array，
 //          模板 damaged_segment 及其两种尺寸 damaged_segment_h、damaged_segment_v，
-//          rock_miner（开局不放）
+//          rock_miner、power_tower、battery_bank、power_packer、power_unpacker、laser_station、refinery（这七种开局不放）
 // [覆盖与扩展点] 后人怎么扩展本文件（本仓库只能加行、不能改行删行，所以都在后加载的新文件里做，新文件的 script 行插在 index.html 的 js/90-save.js 之前）：
 //   - 改一个数：写一行 dss.build.set('metal_smelter', 'cost.metal', 8); 地点、地板、区域、物品同理用各自的 set。set 只能在载入期用。
 //   - 整条重写：同 ID 再登记一次，后者覆盖前者（控制台会有一条重复登记的告警，属正常）。
@@ -25,7 +26,7 @@
 //     要加东西就在新文件里再写一个 dss.on('newgame', …)，它排在本文件的处理函数之后执行，那时核心与开局设施已经放好。
 //   - 本文件的全部数值都是暂定值，随便调。开局物资（金属 200、矿石 200、能量块 20、货运无人机 4、工程无人机 16）只是为了让测试能建造，不是平衡过的数。
 //   - 已知的两处「开局走不通」是有意留下的：开局能量块 20 个，不够远程开区块（要 50 个加运费）；开局工程无人机 16 架，不够修舱段（一节要 300 或 200 架）。
-// [本棒未写的档] 未写 P2：稀有矿脉与稀有矿石、精炼炉、五座电力建筑（不留占位）。
+// [本棒未写的档] 无（P0/P1/P2 全完成）。
 // [世界观与设定留档] 留给下一棒的设定，都是已经定下的，本棒没有新编；第一棒不写任何剧情内容，也没有对话引擎，剧情与对话由后面的棒次来做。
 //   - 舞台：地球毁于核战。AI 娘们带着人类数据库，乘超光速飞船逃到远离太阳系的星系，从一座破损的空间站起步，再去周边行星建设。
 //   - 重心：各个 AI 娘之间的互动。主角是 DeepSeek 的拟人形象（DS 娘）；角色名直接用真实的模型名。
@@ -71,12 +72,20 @@ for (let i = 1; i <= dss.place.surfaceCount('rock_planet'); i++) dss.place.regis
 dss.tag.register('vein', { name: '矿脉（任一种）' });
 dss.floor.register('ore_vein', { name: '矿脉', tags: ['vacuum', 'rock', 'vein'], yields: { ore: 1 } });
 dss.area.register('rock_planet_s1_ore', { block: 'rock_planet_s1', name: '矿脉（手动测试）', x: 20, y: 20, w: 6, h: 4, floor: 'ore_vein' });
+// 稀有矿脉也带 vein，所以采矿机同样能压；另带 rare_vein 供后人区分。紧挨着上面那片矿脉再铺 3×4，方便手动试「一台采矿机混压两种矿脉」。
+// [P2]
+dss.tag.register('rare_vein', { name: '稀有矿脉' });
+dss.floor.register('rare_ore_vein', { name: '稀有矿脉', tags: ['vacuum', 'rock', 'vein', 'rare_vein'], yields: { rare_ore: 1 } });
+dss.area.register('rock_planet_s1_rare', { block: 'rock_planet_s1', name: '稀有矿脉（手动测试）', x: 26, y: 20, w: 3, h: 4, floor: 'rare_ore_vein' });
 
 // —— 物品 ——
 // 能量块与两种无人机（cargo_drone、work_drone）由 js/30-item.js 登记，这里只登记材料。
 // [P0]
 dss.item.register('ore', { name: '矿石' });
 dss.item.register('metal', { name: '金属' });
+// [P2]
+dss.item.register('rare_ore', { name: '稀有矿石' });
+dss.item.register('rare_metal', { name: '稀有金属' });
 
 // —— 配方 ——
 // 配方 ID 就是机器的建筑 ID，一台机器一条配方。点一下机器＝取走上一单的产出、从核心扣原料、开下一单；没有自动续。
@@ -87,6 +96,8 @@ dss.recipe.register('metal_smelter', { mode: 'timer', days: 3, tokens: 10000, in
 dss.recipe.register('drone_factory', { tokens: 20000, in: { metal: 2 }, out: { cargo_drone: 1, work_drone: 1 } });
 dss.recipe.register('asteroid_catcher', { tokens: 5000, in: {}, out: { ore: 4 } });
 dss.recipe.register('rock_miner', { tokens: 5000, in: {}, out: {} });
+// [P2]
+dss.recipe.register('refinery', { mode: 'timer', days: 3, tokens: 10000, in: { rare_ore: 4 }, out: { rare_metal: 1 } });
 
 // —— 建筑 ——
 // 每座都从 building_template 抄一份再改；模板给的缺省是 1×1、建造算力 5000、工期 1 天、耐久 30、每月磨损 1、放在 building 层、读 floor 层的地块特征。
@@ -214,6 +225,76 @@ dss.build.extend('building_template', 'rock_miner', {
   requiresAny: ['vein'], // 占的四格里至少一格是矿脉才能建
   yieldTag: 'vein', // 压住几格矿脉就出几格的产量
 });
+// 五座电力建筑只登记：能放置、会磨损，但第一棒不结算电力，电力字段要等后人接上电网才起作用。它们和精炼炉开局都不放。
+// [P2]
+dss.build.extend('building_template', 'power_tower', {
+  cat: 'logistics', // 物流类
+  name: '电力塔',
+  w: 1,
+  h: 1,
+  cost: {
+    metal: 5,
+  },
+  buildDays: 2,
+  powerRange: 16, // 短途送电节点的覆盖半径（格）
+});
+dss.build.extend('building_template', 'battery_bank', {
+  cat: 'production', // 生产类
+  name: '电池',
+  w: 2,
+  h: 1,
+  cost: {
+    metal: 10,
+  },
+  buildDays: 3,
+  powerCap: 10000, // 储电上限，单位「电」（1 个能量块＝1000 电）
+  battery: true, // 为真时储电上限算作电网的电池容量
+});
+dss.build.extend('building_template', 'power_packer', {
+  cat: 'processing', // 加工类
+  name: '打包机',
+  w: 2,
+  h: 2,
+  cost: {
+    metal: 15,
+  },
+  buildDays: 5,
+  pack: 10, // 每月最多把电打包成几个能量块（打包 1 块耗 1100 电）
+});
+dss.build.extend('building_template', 'power_unpacker', {
+  cat: 'processing', // 加工类
+  name: '解包机',
+  w: 2,
+  h: 2,
+  cost: {
+    metal: 15,
+  },
+  buildDays: 5,
+  unpack: 10, // 每月最多把几个能量块解包成电（解包 1 块得 900 电）
+});
+dss.build.extend('building_template', 'laser_station', {
+  cat: 'logistics', // 物流类
+  name: '激光发射站',
+  w: 3,
+  h: 3,
+  cost: {
+    metal: 30,
+  },
+  tokens: 20000,
+  buildDays: 10,
+  laserRate: 10000, // 每月最多送出的电量
+});
+dss.build.extend('building_template', 'refinery', {
+  cat: 'processing', // 加工类
+  name: '精炼炉',
+  w: 2,
+  h: 2,
+  cost: {
+    metal: 10,
+  },
+  buildDays: 5,
+  requires: ['vacuum', 'low_gravity'], // 占的每一格都要既真空又低重力：只有空间站的舱外真空满足，甲板与行星地表都不行
+});
 
 // —— 新开局 ——
 // 没有存档时，启动流程先重置存档再发 newgame；读档成功时不发。这里把开局的东西放进轨道空间站。
@@ -296,6 +377,15 @@ dss.on('newgame', function () {
 //      dss.build.get({ block: 'rock_planet_s1', x: 20, y: 20 }).obj.job.out         期望 { ore: 4 }
 //      dss.time.advance(30);
 //      dss.job.operate({ block: 'rock_planet_s1', x: 20, y: 20 })                   期望 collected 为 { ore: 4 }
+//    试混压：(25, 20) 起的 2×2，左边两格是矿脉、右边两格是稀有矿脉，一台采矿机两样都出。
+//      dss.build.place('rock_planet_s1', 'rock_miner', 25, 20, { free: true })      期望 ok
+//      dss.job.operate({ block: 'rock_planet_s1', x: 25, y: 20 })                   期望 ok
+//      dss.build.get({ block: 'rock_planet_s1', x: 25, y: 20 }).obj.job.out         期望 { ore: 2, rare_ore: 2 }
+//    试精炼炉：只能放在空间站的舱外真空。
+//      dss.build.place('station_core', 'refinery', 32, 28, { free: true })          期望 reason 为 'tags'、missing 为 ['vacuum']（甲板不是真空）
+//      dss.build.place('station_core', 'refinery', 0, 24, { free: true })           期望 ok
+//      dss.item.add(dss.build.container(dss.wormhole.coreOf('station_core')), 'rare_ore', 4);
+//      dss.job.operate({ block: 'station_core', x: 0, y: 24 })                      期望 ok；4 稀有矿石炼 1 稀有金属，4 天后再点收货
 // 5. 试存读档与清档：
 //      dss.save.save();     然后刷新页面，再做第 2 步：日期应停在刚才推进到的那天，前面建的东西都还在。
 //      dss.save.clear(); location.reload();     回到全新的开局。
