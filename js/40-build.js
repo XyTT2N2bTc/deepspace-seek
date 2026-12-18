@@ -7,8 +7,11 @@
 //   实例 [P0]：checkAddr(addr)、entry(block, x, y, obj)、get(addr)、list(filter)、container(addr)、isWorking(addr)、isBuilt(addr)
 //   放置与拆除 [P0]：place(block, type, x, y, opts)、distanceFactor(block, x, y)、buildDays(block, type, x, y)、finish(addr)、
 //             refund(addr)、remove(addr, opts)、setStop(addr, reason, on)、onLoad()
-//   cfg 键：buildFactorTiles
-//   事件（发出）：build、buildready、unbuild（via 'single'）、buildstop；（处理）load
+//   耐久 [P1]：wear(addr, n)、maintain(addr)、wearAll()（每月固定磨损）
+//   按格产出 [P1]：yieldCells(addr)、yieldCount(addr)、yieldOut(addr, perCell)
+//   扫描与升级 [P1]：scan(addr, target)、finishUpgrade(addr)
+//   cfg 键：buildFactorTiles、scanDays、scanSlots
+//   事件（发出）：build、buildready、unbuild（via 'single'）、buildstop、buildmaintain、buildupgrade；（处理）load、month
 // [覆盖与扩展点] 后人怎么扩展本文件：
 //   - 加建筑：在后加载的新文件里从模板或已有建筑抄一份，一个字段一行、带尾逗号，嵌套对象逐行展开：
 //       dss.build.extend('building_template', 'my_house', {
@@ -26,7 +29,7 @@
 //       dss.build.distanceFactor = function (block, x, y) { return 1; };
 //   - 废弃旧代码：无 JSDoc 的行前后插斜杠星号与星号斜杠；含 JSDoc 的函数改用 if (0) { 与 } 包起（避开星号斜杠冲突）。
 //   - 登记行被注释掉的建筑类型：存档里的实例原地保留、转为空闲（不工作、不磨损），可拆（只返还容器内容），读档时告警一次。
-// [本棒未写的档] P1、P2 尚未写（本文件按 P0 → P1 → P2 分档追加）。
+// [本棒未写的档] P2 尚未写（本文件按 P0 → P1 → P2 分档追加）。
 // 三份数据：初始副本（dss.build.registry，只由载入期的 register、extend、set 写）→ 生效定义（dss.build.defs，预先算好，读取 O(1)）；抄录来源（dss.build.sources）。
 // 建筑实例只存状态（type、hp、power、stop、inv、job），存在区块 building 层的左上角格里；定义永远从登记读。
 // 运行期依赖：dss.grid、dss.place、dss.layer（地点与网格）、dss.item、dss.wormhole、dss.compute.spend、dss.time.day、dss.task.add、dss.drone.work/cargo/workNeed/cargoNeed。
@@ -655,3 +658,222 @@ dss.build.onLoad = function () {
 dss.on('load', function () {
   dss.build.onLoad();
 });
+
+// —— [P1] 耐久：磨损与维护 ——
+
+/**
+ * [P1] 磨损：定义的 hp 大于 0 且 n 大于 0 时，当前耐久减 n（封底 0）；从正数变成 0 时设上停工原因 wear。
+ * 磨损停工只挡新开工，不中断已开工的作业。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {number} n 非负整数，否则 throw RangeError
+ * @returns {boolean} 没有建筑、类型未登记或定义的 hp 为 0（不磨损）返回 false
+ */
+dss.build.wear = function (addr, n) {
+  if (!Number.isInteger(n) || n < 0) {
+    throw new RangeError('[dss.build] 磨损量须为非负整数：' + String(n));
+  }
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type) || dss.build.field(g.type, 'hp') === 0) {
+    return false;
+  }
+  const before = g.obj.hp;
+  g.obj.hp = Math.max(0, before - n);
+  if (before > 0 && g.obj.hp === 0) {
+    dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', true);
+  }
+  return true;
+};
+
+/**
+ * [P1] 维护：耐久回满（定义的 hp），清掉停工原因 wear，emit('buildmaintain', { block, x, y })。不碰作业。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {boolean} 没有建筑、类型未登记或定义的 hp 为 0（不用维护）返回 false
+ */
+dss.build.maintain = function (addr) {
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type) || dss.build.field(g.type, 'hp') === 0) {
+    return false;
+  }
+  g.obj.hp = dss.build.field(g.type, 'hp');
+  dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', false);
+  dss.emit('buildmaintain', { block: g.block, x: g.x, y: g.y });
+  return true;
+};
+
+/**
+ * [P1] 月度固定磨损（month 事件调用）：每座类型已登记、定义的 hp 大于 0 且已建成的建筑，按定义的 wear 磨损一次。
+ * 工地、hp 为 0 的（虫洞核心、未修舱段）与类型未登记的不磨损。
+ * @returns {void}
+ */
+dss.build.wearAll = function () {
+  for (const e of dss.build.list()) {
+    const addr = { block: e.block, x: e.x, y: e.y };
+    if (dss.build.known(e.type) && dss.build.field(e.type, 'hp') > 0 && dss.build.isBuilt(addr)) {
+      dss.build.wear(addr, dss.build.field(e.type, 'wear'));
+    }
+  }
+};
+
+dss.on('month', function () {
+  dss.build.wearAll();
+});
+
+// —— [P1] 按格产出（采矿机）——
+
+/**
+ * [P1] 产出计数的格：建筑占格中，在 readLayers 各层的格子标签（dss.layer.tagsAt 的并集）里带 yieldTag 的那些格。
+ * 每次现数，不缓存；纯读，不 touch。readLayers 里未登记的层不提供标签并告警一次。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {Array<[number, number]>} 格坐标（按 y 再 x）；没有建筑、类型未登记或没写 yieldTag 为 []
+ */
+dss.build.yieldCells = function (addr) {
+  const g = dss.build.get(addr);
+  /** @type {Array<[number, number]>} */
+  const cells = [];
+  const tag = g ? dss.build.field(g.type, 'yieldTag') : '';
+  if (!g || tag === '') {
+    return cells;
+  }
+  const layers = dss.build.field(g.type, 'readLayers').filter((id) => {
+    if (dss.layer.has(id)) {
+      return true;
+    }
+    dss.warnOnce('layer:' + id, '[dss.build] 层未登记，不提供标签：' + id);
+    return false;
+  });
+  const w = dss.build.field(g.type, 'w');
+  const h = dss.build.field(g.type, 'h');
+  for (let y = g.y; y < g.y + h; y += 1) {
+    for (let x = g.x; x < g.x + w; x += 1) {
+      if (layers.some((id) => (dss.layer.tagsAt(g.block, id, x, y) || []).includes(tag))) {
+        cells.push([x, y]);
+      }
+    }
+  }
+  return cells;
+};
+
+/**
+ * [P1] 产量倍数：采矿机计占格中带 vein 的格数；调用方改为 yieldOut。纯读，不 touch，O(w×h)。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {number} 没有建筑或类型未登记为 0；没写 yieldTag 为 1；否则为 yieldCells 的格数（0 到 w×h）
+ */
+dss.build.yieldCount = function (addr) {
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type)) {
+    return 0;
+  }
+  return dss.build.field(g.type, 'yieldTag') === '' ? 1 : dss.build.yieldCells(addr).length;
+};
+
+/**
+ * [P1] 按格产出：对 yieldCells 的每一格，看它的地板种类（dss.grid.get(block, x, y, 'floor')）——
+ * 地板已登记且写了非空的 yields（物品 ID → 个数）就加 yields，否则加 perCell；按物品 ID 相加。
+ * 混压两种矿脉两样都出。矿不耗尽，采矿不改地板。纯读，不 touch，不读配方（perCell 由调用方传配方的产出）。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @param {Record<string, number | undefined>} perCell 地板没写 yields 的格每格出什么；遵需求单规范
+ * @returns {Record<string, number> | null} 新对象；没有建筑或类型未登记为 null；没写 yieldTag 为 perCell 的拷贝；相加结果为空为 null
+ */
+dss.build.yieldOut = function (addr, perCell) {
+  const base = dss.item.demand(perCell);
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type)) {
+    return null;
+  }
+  if (dss.build.field(g.type, 'yieldTag') === '') {
+    return base;
+  }
+  /** @type {Record<string, number>} */
+  const out = {};
+  for (const [x, y] of dss.build.yieldCells(addr)) {
+    const floor = dss.grid.get(g.block, x, y, 'floor');
+    const y1 = typeof floor === 'string' && dss.floor.has(floor) ? dss.floor.get(floor).yields : undefined;
+    const own = y1 !== null && typeof y1 === 'object' && !Array.isArray(y1) && Object.keys(y1).length > 0;
+    const part = own ? dss.item.demand(y1) : base;
+    for (const id of Object.keys(part)) {
+      if (part[id] > 0) {
+        out[id] = (out[id] || 0) + part[id];
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+};
+
+// —— [P1] 扫描 ——
+
+dss.cfg.scanDays = 30; // 扫描一个隐藏区块要多少天
+dss.cfg.scanSlots = 1; // 一座扫描阵列同时能扫几个目标
+
+/**
+ * [P1] 开始扫描：排一条 scan 任务（dss.cfg.scanDays 天），到期由任务揭示目标区块。不花材料、算力与能量块，不占无人机。
+ * target 未登记或不是区块 → throw TypeError。检查顺序与 reason：
+ *  1. addr 没有建筑、类型未登记或不是扫描阵列（scan 不为真）→ 'not_scanner'
+ *  2. 扫描阵列是工地或停工 → 'not_working'
+ *  3. 目标区块不是 hidden → 'not_hidden'
+ *  4. 目标与扫描阵列所在区块不挂在同一个天体下 → 'out_of_range'
+ *  5. 已经有任务在扫这个目标 → 'scanning'
+ *  6. 这座扫描阵列名下的 scan 任务数已达 dss.cfg.scanSlots → 'busy'
+ * @param {{ block: string, x: number, y: number }} addr 扫描阵列
+ * @param {string} target 要揭示的区块 ID
+ * @returns {{ ok: true, task: string } | { ok: false, reason: 'not_scanner'|'not_working'|'not_hidden'|'out_of_range'|'scanning'|'busy' }}
+ */
+dss.build.scan = function (addr, target) {
+  const place = dss.place.get(target);
+  if (!place || place.kind !== 'block') {
+    throw new TypeError('[dss.build] scan 的目标须为已登记的区块：' + String(target));
+  }
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type) || !dss.build.field(g.type, 'scan')) {
+    return { ok: false, reason: 'not_scanner' };
+  }
+  if (!dss.build.isWorking(addr)) {
+    return { ok: false, reason: 'not_working' };
+  }
+  if (dss.place.state(target) !== 'hidden') {
+    return { ok: false, reason: 'not_hidden' };
+  }
+  if (dss.place.get(g.block).parent !== place.parent) {
+    return { ok: false, reason: 'out_of_range' };
+  }
+  if (dss.task.all({ kind: 'scan' }).some((t) => t.data && t.data.target === target)) {
+    return { ok: false, reason: 'scanning' };
+  }
+  if (dss.task.list(g.block, { kind: 'scan', at: [g.x, g.y] }).length >= dss.cfg.scanSlots) {
+    return { ok: false, reason: 'busy' };
+  }
+  const task = dss.task.add(g.block, { kind: 'scan', at: [g.x, g.y], days: dss.cfg.scanDays, data: { target } });
+  return { ok: true, task };
+};
+
+// —— [P1] 升级到期（含修舱段）——
+
+/**
+ * [P1] 升级到期（upgrade 任务到期时调用）。定义的 upgrade.to 决定结果：
+ *  - null：移除建筑（修好舱段＝腾出格子）。不返还、不发 unbuild、不受 noRemove 阻挡；
+ *  - 类型 ID：原地换型——改 type、耐久取新类型的 hp、清掉停工原因 wear，容器、储电与作业保留。
+ *    新类型未登记或 w、h、slots 与原类型不同 → console.error 并返回 false，不改任何状态。
+ * 成功后 emit('buildupgrade', { block, x, y, type, to })（type 是升级前的类型）。
+ * @param {{ block: string, x: number, y: number }} addr
+ * @returns {boolean} 没有建筑、类型未登记、定义没写 upgrade 或是工地返回 false
+ */
+dss.build.finishUpgrade = function (addr) {
+  const g = dss.build.get(addr);
+  if (!g || !dss.build.known(g.type) || dss.build.field(g.type, 'upgrade') === null || !dss.build.isBuilt(addr)) {
+    return false;
+  }
+  const to = dss.build.field(g.type, 'upgrade.to');
+  if (to === null) {
+    dss.grid.clear(g.block, g.x, g.y, dss.build.field(g.type, 'layer'));
+  } else {
+    const same = dss.build.known(to) && ['w', 'h', 'slots'].every((k) => dss.build.field(to, k) === dss.build.field(g.type, k));
+    if (!same) {
+      console.error('[dss.build] 升级的目标类型未登记或 w、h、slots 与原类型不同：' + g.type + ' → ' + String(to));
+      return false;
+    }
+    g.obj.type = to;
+    g.obj.hp = dss.build.field(to, 'hp');
+    dss.build.setStop({ block: g.block, x: g.x, y: g.y }, 'wear', false);
+  }
+  dss.emit('buildupgrade', { block: g.block, x: g.x, y: g.y, type: g.type, to });
+  return true;
+};
