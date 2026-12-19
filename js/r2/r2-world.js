@@ -1326,6 +1326,24 @@
     fire('r2_world_home_block', { leaderId: l.id, colonyId: home.id, block: blockId, hasCore: home.hasCore, day: today() });
     return { ok: true, colony: clone(home) };
   };
+  /** 某殖民地的 R1 建筑清单（玩家殖民地有真实 R1 区块时）；供 space/UI 找防御塔/终端/通讯站等实体。 */
+  W.colonyBuildings = function (colonyId) {
+    const col = S.colonies[colonyId];
+    if (!col || !col.block || !S.flags.r1 || !dss.build || typeof dss.build.list !== 'function') return [];
+    try {
+      return dss.build.list({ block: col.block }).map(function (e) {
+        let built = false;
+        try {
+          built = typeof dss.build.isBuilt === 'function' ? dss.build.isBuilt({ block: e.block, x: e.x, y: e.y }) : false;
+        } catch (err) {
+          built = false;
+        }
+        return { block: e.block, x: e.x, y: e.y, type: e.type, built };
+      });
+    } catch (err) {
+      return [];
+    }
+  };
   W.coreCount = function (leaderId) {
     return coreCount(requireLeader(actor(leaderId)).id);
   };
@@ -1379,7 +1397,11 @@
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
     if (!poi) return { ok: false, reason: 'no_poi' };
     if (!poiIsLandable(poi)) return { ok: false, reason: 'not_landable' };
-    if (poi.homeLeaderId && poi.homeLeaderId !== l.id) return { ok: false, reason: 'claimed' };
+    if (poi.homeLeaderId && poi.homeLeaderId !== l.id) {
+      const hc = poi.colonyId ? S.colonies[poi.colonyId] : null;
+      if (!hc || hc.owner) return { ok: false, reason: 'claimed' };
+      // 原母港已无主（核心被毁后的废殖民地）可被重新登陆
+    }
     if (poi.colonyId) {
       const existing = S.colonies[poi.colonyId];
       if (existing && existing.owner && existing.owner !== l.id) return { ok: false, reason: 'claimed' };
@@ -1966,7 +1988,7 @@
       let hasShip = false;
       if (typeof T.hasShip === 'function') {
         const v = safeCall(function () { return T.hasShip(); });
-        hasShip = v === true || !!(v && typeof v === 'object');
+        hasShip = v !== false && v !== undefined && v !== null && !(typeof v.then === 'function') && (v === true || typeof v === 'object');
       } else if (T.state && T.state.ship && (T.state.ship.built === true || T.state.ship.active === true)) {
         hasShip = true;
       }
@@ -2739,6 +2761,19 @@
     const col = S.colonies[colonyId];
     return col ? colonyDefenseInternal(col) : null;
   };
+  /** 供 base/space 同步防御塔/护盾/升级等世界层未建模的防御贡献（加到该殖民地的抽象防御上）。 */
+  W.setColonyDefenseBonus = function (colonyId, bonus) {
+    const col = S.colonies[colonyId];
+    if (!col) return { ok: false, reason: 'no_colony' };
+    col.defenseBonus = Number.isFinite(bonus) ? bonus : 0;
+    return { ok: true, defense: colonyDefenseInternal(col), defenseBonus: col.defenseBonus };
+  };
+  W.addColonyDefenseBonus = function (colonyId, delta) {
+    const col = S.colonies[colonyId];
+    if (!col) return { ok: false, reason: 'no_colony' };
+    col.defenseBonus = (col.defenseBonus || 0) + (Number.isFinite(delta) ? delta : 0);
+    return { ok: true, defense: colonyDefenseInternal(col), defenseBonus: col.defenseBonus };
+  };
 
   function destroyShipInternal(leaderId, systemId) {
     const l = getLeader(leaderId);
@@ -3193,7 +3228,10 @@
       if (l.colonies.length >= aiColonyCap(l)) break;
       const poi = S.pois[poiId];
       if (!poi || !poiIsLandable(poi)) continue;
-      if (poi.homeLeaderId && poi.homeLeaderId !== l.id) continue;
+      if (poi.homeLeaderId && poi.homeLeaderId !== l.id) {
+        const hc = poi.colonyId ? S.colonies[poi.colonyId] : null;
+        if (!hc || hc.owner) continue;
+      }
       if (poi.colonyId) {
         const existing = S.colonies[poi.colonyId];
         if (existing && existing.owner) continue;
@@ -3395,7 +3433,16 @@
     if (!dest) dest = aiCoreTarget(l);
     if (!dest) dest = aiExploreTarget(l);
     if (!dest) return;
-    if (dest !== l.ship.system) aiTryJump(l, dest);
+    if (dest !== l.ship.system) {
+      const path = aiPath(l, l.ship.system, dest);
+      if (!path || path.length < 2) {
+        // 战争目标/核心目标当前不可达：退回探索目标，避免 AI 舰船原地卡死
+        const alt = aiCoreTarget(l) || aiExploreTarget(l);
+        if (!alt || alt === l.ship.system) return;
+        dest = alt;
+      }
+      aiTryJump(l, dest);
+    }
   }
   function aiShipDestroyedTick(l) {
     if (l.ship.destroyed && l.ship.rebuildDay !== null && today() >= l.ship.rebuildDay) {
