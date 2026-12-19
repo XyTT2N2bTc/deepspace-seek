@@ -11,12 +11,10 @@
     const W = R2.world;
     if (!T || !W) return null;
     try {
-      if (typeof T.syncPlayerFromWorld === 'function') {
-        const result = T.syncPlayerFromWorld();
-        if (result) return result;
-      }
       const leader = typeof W.playerLeader === 'function' ? W.playerLeader() : null;
-      if (leader && typeof T.setPlayer === 'function') return T.setPlayer(leader);
+      if (!leader) return null;
+      // 科技模块的 detectPlayer 不识别 world.playerLeader()；这里直接按 leaderId 设置。
+      if (typeof T.setPlayer === 'function') return T.setPlayer(leader);
     } catch (err) {
       console.warn('[R2.bridge] syncPlayer failed', err);
     }
@@ -73,6 +71,7 @@
           try {
             const ships = T.getShips() || [];
             const leader = R2.world.playerLeader();
+            if (!leader) return;
             const ship = ships.filter(function (s) { return s && s.owner === leader; }).slice(-1)[0];
             const cur = R2.world.ship ? R2.world.ship() : null;
             if (ship && cur && cur.active === false && cur.destroyed === false && typeof R2.world.enableShip === 'function') {
