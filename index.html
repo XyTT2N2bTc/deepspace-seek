@@ -166,6 +166,11 @@
    - 读档与容错边角：缩短 cfg.msPerDay 后旧档 speed/unlocked 越界校正、tag.match 对非数组 falsy 入参、warnOnce/on/emit/restore 对原型键（如 constructor）、未登记存档层 warnOnce、任务 done 抛错逐条隔离、以及 D 块容器读档未登记物品告警等，R1 收尾加固已列入跟进，接手前建议先跑全仓测试核对现状。
    - judge.cmd 提醒：按 AGENTS.md 附录原文，shortstat 出现字面 deletion 即判失败，若某些 git 版本输出「0 deletions」导致字面命中，请以裁判口径为准。
 -->
+<!-- R2：手绘黑白界面、生产/科技/星图/2D 探索战斗/世界层。所有视觉素材在 assets/r2/；脚本为经典脚本，不使用 ES 模块。 -->
+<link rel="stylesheet" href="js/r2/r2.css">
+<link rel="stylesheet" href="js/r2/r2-base-ui.css">
+<link rel="stylesheet" href="js/r2/r2-admin.css">
+<link rel="stylesheet" href="js/r2/r2-starmap.css">
 </head>
 <body>
 <script src="js/00-core.js"></script>
@@ -180,6 +185,28 @@
 <script src="js/60-drone.js"></script>
 <script src="js/80-start.js"></script>
 <script src="js/90-save.js"></script>
+<script src="js/r2/r2-base-content.js"></script>
+<script src="js/r2/r2-base-start.js"></script>
+<script src="js/r2/r2-base-power.js"></script>
+<script src="js/r2/r2-base-auto.js"></script>
+<script src="js/r2/r2-tech-data.js"></script>
+<script src="js/r2/r2-tech-research.js"></script>
+<script src="js/r2/r2-tech-shipyard.js"></script>
+<script src="js/r2/r2-world-data.js"></script>
+<script src="js/r2/r2-world.js"></script>
+<script src="js/r2/r2-bridge.js"></script>
+<script src="js/r2/r2-shell.js"></script>
+<script src="js/r2/r2-leader.js"></script>
+<script src="js/r2/r2-base-ui.js"></script>
+<script src="js/r2/r2-admin-kit.js"></script>
+<script src="js/r2/r2-screen-tech.js"></script>
+<script src="js/r2/r2-screen-shipyard.js"></script>
+<script src="js/r2/r2-screen-diplomacy.js"></script>
+<script src="js/r2/r2-screen-market.js"></script>
+<script src="js/r2/r2-screen-terminal.js"></script>
+<script src="js/r2/r2-starmap-ui.js"></script>
+<script src="js/r2/r2-space.js"></script>
+<script src="js/r2/r2-space-ui.js"></script>
 <script src="js/99-boot.js"></script>
 </body>
 </html>
