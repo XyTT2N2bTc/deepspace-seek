@@ -2037,9 +2037,10 @@
 
   function scheduleJobs(st, plan, initialReserve) {
     var jc = makeJobCtx(st, plan, initialReserve);
-    // T5 舰船在 T5 军用节点解锁后优先造件：探索/工业胜利前先保证 T5 多舰真实下水
+    // T4/T5 舰船在军用节点解锁后优先造件：T5 多舰要在探索/工业胜利前真实下水，别被后期研究无限压后
     var t5PartsFirst = plan.ship && plan.ship.status === 'parts'
-      && (plan.ship.hullId === 'hull_t5_cn' || plan.ship.hullId === 'hull_t5_us');
+      && (plan.ship.hullId === 'hull_t4_cn' || plan.ship.hullId === 'hull_t4_us'
+        || plan.ship.hullId === 'hull_t5_cn' || plan.ship.hullId === 'hull_t5_us');
     if (t5PartsFirst) {
       startAssemblerAsks(jc, 'parts');
     }
