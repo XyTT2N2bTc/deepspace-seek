@@ -137,6 +137,10 @@
     }
     if (!R2.ui.ensure()) return false;
     const spec = R2.ui.screens[id];
+    const previous = R2.ui.screens[R2.ui.current];
+    if (previous && typeof previous.leave === 'function') {
+      try { previous.leave(); } catch (err) { console.warn('[R2.ui] leave failed: ' + R2.ui.current, err); }
+    }
     R2.ui.screenEl.textContent = '';
     R2.ui.current = id;
     R2.state.screen = id;
@@ -149,6 +153,9 @@
       pre.style.whiteSpace = 'pre-wrap';
       pre.style.color = '#fff';
       R2.ui.screenEl.appendChild(pre);
+    }
+    if (typeof spec.enter === 'function') {
+      try { spec.enter(R2.ui.screenEl, arg); } catch (err) { console.warn('[R2.ui] enter failed: ' + id, err); }
     }
     R2.ui.renderNav();
     return true;
