@@ -143,9 +143,10 @@
     var t4 = p.culture === 'east'
       ? ['east_t4_deep_network', 'east_t4_scaled_energy', 'east_t4_smart_swarm', 'east_t4_swarm_carrier']
       : ['west_t4_deep_observation', 'west_t4_advanced_manufacturing', 'west_t4_adaptive_modules', 'west_t4_elite_ships'];
+    // T5 先军用（解锁 T5 船体/模块）再探索/阵营/工业：保证 T5 多舰在工业胜利/探索胜利之前真实下水
     var t5 = p.culture === 'east'
-      ? ['east_t5_database_interface', 'east_t5_ultimate_mass_production', 'east_t5_planetary_industry', 'east_t5_swarm_flagship']
-      : ['west_t5_cognitive_network', 'west_t5_quantum_modules', 'west_t5_ultimate_engineering', 'west_t5_elite_flagship'];
+      ? ['east_t5_swarm_flagship', 'east_t5_database_interface', 'east_t5_ultimate_mass_production', 'east_t5_planetary_industry']
+      : ['west_t5_elite_flagship', 'west_t5_cognitive_network', 'west_t5_quantum_modules', 'west_t5_ultimate_engineering'];
     var out = shared.concat(t3);
     if (p.specialtyNode) {
       out.push(p.specialtyNode);
@@ -178,6 +179,13 @@
         continue;
       }
       if (!T.isUnlocked(id)) {
+        // T5 工业项目节点排在 T5 舰船之后：先让真实 T5 多舰下水，再解锁工业胜利项目，避免世界层在 T5 舰船前就工业胜利
+        if (id === industryNodeId()) {
+          var t5Hull = playerInfo().culture === 'east' ? 'hull_t5_cn' : 'hull_t5_us';
+          if (!hasHullBuilt(t5Hull)) {
+            return null;
+          }
+        }
         return id;
       }
     }
@@ -573,6 +581,16 @@
     return list || [];
   }
 
+  function hasHullBuilt(hullId) {
+    var list = builtShipsInfo();
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].hullId === hullId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function activeAssemblies() {
     var list = [];
     try {
@@ -623,22 +641,53 @@
 
   // ===================== 分析：数量目标 =====================
 
-  function computeNumbers(st, doneNodes) {
-    var cargoTarget = Math.min(96, 24 + doneNodes * 4);
-    var workTarget = Math.min(80, 16 + doneNodes * 4);
-    var droneFactoryTarget = Math.min(12, 3 + doneNodes);
-    var assemblerTarget = doneNodes < 2 ? 1 : (doneNodes < 9 ? 2 : 3);
+  function computeNumbers(st, doneNodes, mode) {
+    var cargoTarget;
+    var workTarget;
+    var droneFactoryTarget;
+    var assemblerTarget;
     var energyUnlocked = T.isUnlocked('t2_energy_storage');
-    var packerTarget = energyUnlocked ? Math.min(5, 1 + Math.floor(doneNodes / 5)) : 0;
+    var packerTarget;
     var energyStock = invCount(st, 'energy_block');
     var energyLow = energyStock < ENERGY_RESUME;
-    var desiredSurplus = 4000 + (energyLow ? 6000 * packerTarget : 0);
-
-    var overhead = droneFactoryTarget + assemblerTarget * 3 + 9;
-    var baseCatchers = Math.max(0, cargoTarget - overhead);
-    var catcherTarget = Math.max(2, Math.min(80, Math.floor(baseCatchers * 0.88)));
+    var desiredSurplus;
+    var catcherTarget;
     var catcherNow = num(st.typeCount.asteroid_catcher);
-    var smelterTarget = Math.max(1, Math.ceil((catcherNow + 4) / 8));
+    var smelterTarget;
+    var earlyMode = mode === 'rush';
+    var growMode = mode === 'grow';
+    if (earlyMode) {
+      // T2 首船竞速阶段：只保留最小产能，别把首船资金压在后期扩张上
+      cargoTarget = 8;
+      workTarget = 24;
+      droneFactoryTarget = 1;
+      assemblerTarget = 1;
+      packerTarget = energyUnlocked ? 1 : 0;
+      desiredSurplus = 2000;
+      catcherTarget = 1;
+      smelterTarget = 1;
+    } else if (growMode) {
+      // 首船后先补到 8 台捕获器 / 3 座无人机工厂，再让研究站升级/通讯站等门槛推进
+      cargoTarget = 32;
+      workTarget = 32;
+      droneFactoryTarget = 4;
+      assemblerTarget = 2;
+      packerTarget = energyUnlocked ? 2 : 0;
+      desiredSurplus = 12000;
+      catcherTarget = 8;
+      smelterTarget = Math.max(1, Math.ceil((catcherNow + 4) / 8));
+    } else {
+      cargoTarget = Math.min(64, 12 + doneNodes * 2);
+      workTarget = Math.min(64, 16 + doneNodes * 2);
+      droneFactoryTarget = Math.min(8, 1 + Math.ceil(doneNodes / 3));
+      assemblerTarget = doneNodes < 2 ? 1 : (doneNodes < 9 ? 2 : 3);
+      packerTarget = energyUnlocked ? Math.min(4, 1 + Math.floor(doneNodes / 5)) : 0;
+      desiredSurplus = 4000 + (energyLow ? 6000 * packerTarget : 0);
+      var overhead = droneFactoryTarget + assemblerTarget * 3 + 9;
+      var baseCatchers = Math.max(0, cargoTarget - overhead);
+      catcherTarget = Math.max(2, Math.min(80, Math.floor(baseCatchers * 0.88)));
+      smelterTarget = Math.max(1, Math.ceil((catcherNow + 4) / 8));
+    }
 
     var solarEntries = num(st.typeCount.solar_panel);
     var builtSolar = num(st.builtTypeCount.solar_panel);
@@ -685,8 +734,11 @@
     var batterySites = Math.max(0, batteryEntries - batteryBuilt);
     var haveStoredCap = bufferCap + batteryBuiltCap + batterySites * 10000;
     var batteryTarget = batteryEntries + Math.max(0, Math.ceil(Math.max(0, desiredStoredCap - haveStoredCap) / 10000));
-    if (!energyUnlocked) {
+    if (!energyUnlocked || earlyMode) {
       batteryTarget = 0;
+    }
+    if (growMode) {
+      // 成长阶段把电池目标压到实际盈余所需即可（建筑自带储电会算入 bufferCap）
     }
 
     return {
@@ -730,9 +782,11 @@
     return { type: '__upgrade__', target: 1, tag: 'gate', cargoNeed: 0, workNeed: 0, upgrade: true };
   }
 
-  function buildWants(st, nums, upGate) {
+  function buildWants(st, nums, upGate, mode) {
     var list = [];
     var energyUnlocked = nums.energyUnlocked;
+    var earlyMode = mode === 'rush';
+    var growMode = mode === 'grow';
     function add(type, target, tag) {
       if (!dss.build.known(type)) {
         return;
@@ -758,37 +812,56 @@
       add('power_packer', nums.packerTarget, 'gate');
       add('battery_bank', nums.batteryTarget, 'gate');
     }
-    // 早期经济：先有少量矿石/金属/无人机/电力，避免在只有 4 架货运无人机时把资源锁死在后期工程
-    add('drone_factory', Math.min(nums.droneFactoryTarget, 3), 'grow');
-    add('assembler', Math.min(nums.assemblerTarget, 1), 'grow');
-    add('solar_panel', nums.solarTarget, 'grow');
-    add('metal_smelter', nums.smelterTarget, 'grow');
-    add('asteroid_catcher', Math.min(nums.catcherTarget, 6), 'grow');
-    add('basic_compute_array', Math.min(nums.computeTarget, 1), 'grow');
-    if (energyUnlocked) {
-      add('power_packer', Math.min(nums.packerTarget, 1), 'grow');
-      add('battery_bank', Math.min(nums.batteryTarget, 1), 'grow');
+    if (earlyMode) {
+      // T2 首船前：最小太阳能/采集/冶炼/无人机/计算，船坞一解锁就建；研究站升级与扩张都等首船下水
+      add('drone_factory', 1, 'grow');
+      add('assembler', 1, 'grow');
+      add('solar_panel', nums.solarTarget, 'grow');
+      add('metal_smelter', 1, 'grow');
+      add('asteroid_catcher', 1, 'grow');
+      add('basic_compute_array', 1, 'grow');
+      if (energyUnlocked) {
+        add('power_packer', 1, 'grow');
+      }
+      if (energyUnlocked && T.isUnlocked('t2_shipyard_hull')) {
+        add('shipyard', 1, 'gate');
+      }
+      return list;
     }
-    add('refinery', 1, 'grow');
-    // 推进门槛：船坞 → 研究站升级 → 通讯站 → 数据库终端
-    if (energyUnlocked && T.isUnlocked('t2_shipyard_hull')) {
-      add('shipyard', 1, 'gate');
+    if (growMode) {
+      // 首船后经济成长阶段：先补捕获器/工厂/电力，再升级研究站、开通讯站市场
+      add('drone_factory', nums.droneFactoryTarget, 'grow');
+      add('assembler', nums.assemblerTarget, 'grow');
+      add('solar_panel', nums.solarTarget, 'grow');
+      add('metal_smelter', nums.smelterTarget, 'grow');
+      add('asteroid_catcher', nums.catcherTarget, 'grow');
+      add('basic_compute_array', nums.computeTarget, 'grow');
+      if (energyUnlocked) {
+        add('power_packer', nums.packerTarget, 'grow');
+        add('battery_bank', nums.batteryTarget, 'grow');
+      }
+      add('refinery', 1, 'grow');
+      return list;
     }
+    // 成长达标后：研究站升级 → 通讯站 → 数据库终端 → 继续经济成长
     if (upGate) {
       list.push(upGate);
+    }
+    if (energyUnlocked && T.isUnlocked('t2_shipyard_hull')) {
+      add('shipyard', 1, 'gate');
     }
     if (T.isBuildingUnlocked('comm_station')) {
       add('comm_station', 1, 'gate');
     }
-    if (T.isBuildingUnlocked('database_terminal')) {
+    if (T.isBuildingUnlocked('database_terminal') && hasHullBuilt(playerInfo().culture === 'east' ? 'hull_t5_cn' : 'hull_t5_us')) {
       add('database_terminal', 1, 'gate');
     }
-    // 后期经济成长（数量随已完成科技节点提高）
-    add('drone_factory', nums.droneFactoryTarget, 'grow');
-    add('assembler', nums.assemblerTarget, 'grow');
-    add('solar_panel', nums.solarTarget, 'grow');
+    // 先补金属产能（冶炼炉/捕获器），再补太阳能/装配/无人机工厂；避免先造一堆工厂把金属花光却没人采矿
     add('metal_smelter', nums.smelterTarget, 'grow');
     add('asteroid_catcher', nums.catcherTarget, 'grow');
+    add('solar_panel', nums.solarTarget, 'grow');
+    add('assembler', nums.assemblerTarget, 'grow');
+    add('drone_factory', nums.droneFactoryTarget, 'grow');
     add('basic_compute_array', nums.computeTarget, 'grow');
     if (energyUnlocked) {
       add('power_packer', nums.packerTarget, 'grow');
@@ -808,9 +881,52 @@
     return num(st.typeCount[type]);
   }
 
+  /** 下一门槛（建筑/升级）是否只差金属：是则暂停成长并把金属严格留下，否则允许用剩余资源继续补经济。 */
+  function gateReadiness(st, station, want) {
+    if (!want) {
+      return { isGate: false, readyExceptMetal: false, metalCost: 0 };
+    }
+    var isUpgrade = want.type === '__upgrade__';
+    var isGate = isUpgrade || want.tag === 'gate' || want.tag === 'boot';
+    if (!isGate) {
+      return { isGate: false, readyExceptMetal: false, metalCost: 0 };
+    }
+    if (isUpgrade) {
+      if (!station || !station.addr || station.activeUpgrade) {
+        return { isGate: true, readyExceptMetal: false, metalCost: 0 };
+      }
+      var info = null;
+      try {
+        info = dss.build.field(station.type, 'upgrade');
+      } catch (err) {
+        info = null;
+      }
+      if (!info || !info.cost) {
+        return { isGate: true, readyExceptMetal: false, metalCost: 0 };
+      }
+      var costU = demandOf(info.cost);
+      var nonMetalU = copyMap(costU);
+      delete nonMetalU.metal;
+      var readyU = hasAll(st.inv, nonMetalU);
+      try {
+        if (B.isUpgradeUnlocked && !B.isUpgradeUnlocked(station.type)) {
+          readyU = false;
+        }
+      } catch (errU) {
+        readyU = false;
+      }
+      return { isGate: true, readyExceptMetal: readyU, metalCost: num(costU.metal) };
+    }
+    var costB = buildingCost(want.type);
+    var nonMetalB = copyMap(costB);
+    delete nonMetalB.metal;
+    return { isGate: true, readyExceptMetal: hasAll(st.inv, nonMetalB), metalCost: num(costB.metal) };
+  }
+
   function chooseBuild(st, wants) {
     var firstEligible = null;
     var next = null;
+    var nextGrowth = null;
     for (var i = 0; i < wants.length; i += 1) {
       var w = wants[i];
       var isUpgrade = w.type === '__upgrade__';
@@ -830,8 +946,11 @@
       if (!next) {
         next = w;
       }
+      if (!nextGrowth && w.tag === 'grow') {
+        nextGrowth = w;
+      }
     }
-    return { prep: next || firstEligible, next: next };
+    return { prep: next || firstEligible, next: next, nextGrowth: nextGrowth };
   }
 
   // ===================== 分析：材料需求 =====================
@@ -961,10 +1080,17 @@
       interProduce[iname2] = Math.max(0, num(totalInter[iname2]) - itemAvail(st, iname2));
     }
 
-    var nums = computeNumbers(st, doneNodes);
-    var upGate = makeUpgradeGate(st, station);
-    var wants = buildWants(st, nums, upGate);
+    var hasT2Ship = hasHullBuilt('hull_t2_explorer');
+    var mode = hasT2Ship ? 'full' : 'rush';
+    var earlyMode = mode === 'rush';
+    var growMode = false;
+    var fullMode = mode === 'full';
+    var nums = computeNumbers(st, doneNodes, mode);
+    var upGate = fullMode ? makeUpgradeGate(st, station) : null;
+    var wants = buildWants(st, nums, upGate, mode);
     var selection = chooseBuild(st, wants);
+    var gateRead = gateReadiness(st, station, selection.next);
+    var blockGrowth = fullMode && gateRead.isGate && gateRead.readyExceptMetal;
 
     // 结构件/电子件需求：中间品生产 + 船体模块部件 + 研究站升级链 + 下一建筑
     var structureNeed = 0;
@@ -991,7 +1117,7 @@
       electronicsNeed += num(pin2.electronics) * cnt2;
     }
     // 研究站升级：只准备“当前下一级且已解锁”的那一步结构件/电子件，避免开局把未来四级全提前造出来
-    if (station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
+    if (fullMode && station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
       var stType0 = station.type;
       var upField0 = null;
       try {
@@ -1098,7 +1224,7 @@
       var pin5 = recipeInputs(prId5, 'assembler');
       metalNeed += num(pin5.metal) * cnt5;
     }
-    if (station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
+    if (fullMode && station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
       var stTypeM = station.type;
       var upFieldM = null;
       try {
@@ -1186,8 +1312,8 @@
         blockers.push({ code: 'waiting_tech', detail: t3ExploreNodeId() });
       }
     }
-    // 当前没有可产数据等级但未来数据等级缺研究站等级
-    if (dataLevel === 0) {
+    // 当前没有可产数据等级但未来数据等级缺研究站等级（首船前故意不升级研究站，不报这个等待）
+    if (fullMode && dataLevel === 0) {
       var needUpLevel = 0;
       for (var NL = 1; NL <= 5; NL += 1) {
         if (dataProduce[NL] > 0 && station.builtLevel < NL) {
@@ -1268,7 +1394,7 @@
     if (selection.next) {
       metalReserve = Math.max(metalReserve, Math.ceil(num(buildingCost(selection.next.type).metal) / 2));
     }
-    if (station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
+    if (fullMode && station.builtLevel >= 1 && station.builtLevel < 5 && !station.activeUpgrade) {
       var upTypeR = station.type;
       var upFieldR = null;
       try {
@@ -1285,6 +1411,11 @@
       if (upFieldR && upFieldR.to && upUnlockedR && upFieldR.cost) {
         metalReserve = Math.max(metalReserve, Math.ceil(num(demandOf(upFieldR.cost).metal) / 2));
       }
+    }
+    if (fullMode) {
+      // 首船后：作业优先吃真实原料（研究数据/部件/结构件/电子件）；成长建造必须给下一门槛留一半金属，
+      // 门槛金属攒够时门槛在成长之前执行。这样既不让门槛长期饿死，也不让门槛把整座基地饿死。
+      metalReserve = 0;
     }
 
     return {
@@ -1318,7 +1449,15 @@
       rareTotalGap: rareTotalGap,
       metalGap: metalGap,
       metalReserve: metalReserve,
+      blockGrowth: blockGrowth,
+      strictMetalReserve: false,
+      growthMetalReserve: 0,
+      gateRead: gateRead,
       marketNeeds: marketNeeds,
+      earlyMode: earlyMode,
+      growMode: growMode,
+      fullMode: fullMode,
+      mode: mode,
       industryUnlocked: industryUnlocked,
       blockers: blockers,
     };
@@ -1476,8 +1615,7 @@
     return null;
   }
 
-  function tryPlaceBuilding(st, plan) {
-    var want = plan.selection.next;
+  function tryPlaceWant(st, plan, want) {
     if (!want) {
       return { placed: false, reserve: 0, reason: 'no_want' };
     }
@@ -1503,10 +1641,10 @@
     if (num(st.work.free) < workNeed) {
       return { placed: false, reserve: 0, reason: 'no_work_drone' };
     }
-    if (!findSpot(want.type)) {
+    var spot = findSpot(want.type);
+    if (!spot) {
       return { placed: false, reserve: 0, reason: 'no_space' };
     }
-    var spot = findSpot(want.type);
     var res = null;
     try {
       res = B.place(BLOCK, want.type, spot.x, spot.y, { from: st.core || { block: BLOCK, x: 0, y: 0 } });
@@ -1521,6 +1659,10 @@
     return { placed: false, reserve: reserve, reason: reason };
   }
 
+  function tryPlaceBuilding(st, plan) {
+    return tryPlaceWant(st, plan, plan.selection.next);
+  }
+
   // ===================== 生产作业调度（手动 operate/collect，等价玩家点击） =====================
 
   function makeJobCtx(st, plan, initialReserve) {
@@ -1532,6 +1674,7 @@
       free: num(st.cargo.free),
       reserve: Math.max(0, num(initialReserve)),
       metalReserve: Math.max(0, num(plan.metalReserve)),
+      strictMetalReserve: !!plan.strictMetalReserve,
       started: 0,
       dataLeft: plan.dataLevel > 0 ? num(plan.dataProduce[plan.dataLevel]) : 0,
       partLeft: copyMap(plan.partProduce),
@@ -1575,9 +1718,9 @@
     if (!hasAll(jc.inv, inputs)) {
       return { ok: false, reason: 'missing_items' };
     }
-    // 金属预留只约束研究数据作业（装配厂部件/结构件与无人机工厂属于成长与造船必需，不拦）
-    if (machine.type !== 'assembler' && machine.type !== 'drone_factory'
-      && num(inputs.metal) > 0 && num(jc.inv.metal) - num(inputs.metal) < num(jc.metalReserve)) {
+    // 金属预留通常只约束研究数据作业；门槛“只差金属”时（strict）连装配厂/无人机工厂也让路
+    var applyMetalReserve = jc.strictMetalReserve || (machine.type !== 'assembler' && machine.type !== 'drone_factory');
+    if (applyMetalReserve && num(inputs.metal) > 0 && num(jc.inv.metal) - num(inputs.metal) < num(jc.metalReserve)) {
       return { ok: false, reason: 'metal_reserve' };
     }
     var needDrones = 0;
@@ -1894,24 +2037,33 @@
 
   function scheduleJobs(st, plan, initialReserve) {
     var jc = makeJobCtx(st, plan, initialReserve);
-    // 1) 当前船的船体/模块部件（真实装配厂配方）
-    startAssemblerAsks(jc, 'parts');
-    // 2) 研究数据（真实研究站 + 研究数据等级）
-    startResearchDataJobs(jc);
-    // 3) 当前研究数据等级所需阵营中间品
+    // T4/T5 舰船在军用节点解锁后优先造件：T5 多舰要在探索/工业胜利前真实下水，别被后期研究无限压后
+    var t5PartsFirst = plan.ship && plan.ship.status === 'parts'
+      && (plan.ship.hullId === 'hull_t4_cn' || plan.ship.hullId === 'hull_t4_us'
+        || plan.ship.hullId === 'hull_t5_cn' || plan.ship.hullId === 'hull_t5_us');
+    if (t5PartsFirst) {
+      startAssemblerAsks(jc, 'parts');
+    }
+    // 1) 当前活跃研究数据等级所需的阵营中间品（科技链优先，别让后续舰船部件把中间品/电子件吃光）
     startAssemblerAsks(jc, 'inter');
-    // 4) 中间品/部件所需的临界结构件与电子件
-    var structCritical = jc.structLeft > 0 && (num(plan.interProduce.hive_core) + num(plan.interProduce.hive_matrix) + num(plan.interProduce.hive_singularity) + num(plan.interProduce.precision_component) + num(plan.interProduce.quantum_processor) + num(plan.interProduce.adaptive_shield_core) + num(plan.partProduce[plan.ship.hullId || '']) + num(plan.partProduce.module_engine_basic) > 0);
-    if (structCritical) {
+    // 2) 中间品所需的临界结构件与电子件
+    var interAny = num(plan.interProduce.hive_core) + num(plan.interProduce.hive_matrix) + num(plan.interProduce.hive_singularity)
+      + num(plan.interProduce.precision_component) + num(plan.interProduce.quantum_processor) + num(plan.interProduce.adaptive_shield_core);
+    if (jc.structLeft > 0 && interAny > 0) {
       startAssemblerAsks(jc, 'structure');
     }
-    var elecCritical = jc.elecLeft > 0 && (num(plan.interProduce.hive_core) + num(plan.interProduce.hive_matrix) + num(plan.interProduce.hive_singularity) + num(plan.interProduce.precision_component) + num(plan.interProduce.quantum_processor) + num(plan.interProduce.adaptive_shield_core) + num(plan.partProduce[plan.ship.hullId || '']) + num(plan.partProduce.module_engine_basic) > 0);
-    if (elecCritical) {
+    if (jc.elecLeft > 0 && interAny > 0) {
       startAssemblerAsks(jc, 'electronics');
+    }
+    // 3) 研究数据（真实研究站 + 研究数据等级）
+    startResearchDataJobs(jc);
+    // 4) 当前船的船体/模块部件（真实装配厂配方；T5 已在上方优先；其它船在科技链之后）
+    if (!t5PartsFirst) {
+      startAssemblerAsks(jc, 'parts');
     }
     // 5) 无人机/冶炼/采集/精炼
     startCommodityJobs(jc);
-    // 6) 其余结构件/电子件（升级、下一建筑、世界层工业预留）
+    // 6) 其余结构件/电子件（部件/升级/下一建筑/世界层工业预留）
     startAssemblerAsks(jc, 'structure');
     startAssemblerAsks(jc, 'electronics');
     return jc;
@@ -2002,10 +2154,10 @@
     managePackers(st0);
     manageMaintenance(st0);
 
-    // 研究站升级（优先用真实研究数据，让更高等级数据尽快可产）
+    // 研究站升级（优先用真实研究数据，让更高等级数据尽快可产；首船前不升级，把金属留给船坞/船体模块）
     var st = readState();
     var plan = analyze(st);
-    if (tryStationUpgrade(st, plan)) {
+    if (plan.fullMode && tryStationUpgrade(st, plan)) {
       st = readState();
       plan = analyze(st);
     }
@@ -2019,8 +2171,43 @@
       st = readState();
       plan = analyze(st);
     }
-    // 建造（最多 2 座/日；材料/无人机不够则交给生产调度去补）
     var reserve = 0;
+    if (plan.fullMode) {
+      // 首船后：生产作业优先吃真实原料（研究数据/结构件/电子件/中间品/船体部件），再生产/建造门槛，
+      // 门槛暂时缺料（尤其缺研究数据）时允许用剩余资源补经济，避免“等一个升级把全基地饿死”。
+      var wantFirst = plan.selection.next;
+      if (wantFirst && wantFirst.type !== '__upgrade__') {
+        var firstCost = buildingCost(wantFirst.type);
+        if (hasAll(st.inv, firstCost)) {
+          reserve = buildingCargoNeed(wantFirst.type, firstCost);
+        }
+      }
+      scheduleJobs(st, plan, reserve);
+      for (var fp = 0; fp < MAX_PLACEMENTS_PER_TICK; fp += 1) {
+        st = readState();
+        plan = analyze(st);
+        var wantF = plan.selection.next;
+        if (!wantF) {
+          break;
+        }
+        var placedF = tryPlaceWant(st, plan, wantF);
+        if (placedF.placed) {
+          continue;
+        }
+        var isGateF = wantF.type === '__upgrade__' || wantF.tag === 'gate' || wantF.tag === 'boot';
+        var growthF = plan.selection.nextGrowth;
+        if (isGateF && growthF && growthF !== wantF
+          && placedF.reason !== 'no_drone' && placedF.reason !== 'no_work_drone') {
+          var placedG = tryPlaceWant(st, plan, growthF);
+          if (placedG.placed) {
+            continue;
+          }
+        }
+        break;
+      }
+      return plan;
+    }
+    // 首船前竞速：建造（最多 2 座/日；材料/无人机不够则交给生产调度去补）→ 生产作业
     for (var p = 0; p < MAX_PLACEMENTS_PER_TICK; p += 1) {
       var placed = tryPlaceBuilding(st, plan);
       if (placed.placed) {
