@@ -23,6 +23,7 @@
     'r2_world_month',
     'r2_world_alert',
     'r2_world_victory',
+    'r2_world_comm_station',
     'day',
     'month',
     'newgame',
@@ -317,6 +318,22 @@
         renderNoticePage('贸易市场', '尚未识别玩家', ['世界层尚未识别当前玩家领袖，请重新开始对局。']);
         return;
       }
+      // 硬门禁：至少一座通讯站才允许打开贸易市场页面（R2.world 计数/接口 + R1 已建成通讯站）
+      const gate = A.commStations();
+      let canOpen = gate.ok;
+      try {
+        if (typeof W.hasCommStation === 'function') canOpen = canOpen || !!W.hasCommStation(player);
+        if (typeof W.canDiplomacy === 'function') canOpen = canOpen || !!W.canDiplomacy(player);
+      } catch (err) { /* 按 gate 结果处理 */ }
+      if (!canOpen) {
+        renderNoticePage('贸易市场', '需要通讯站', [
+          '至少拥有一座通讯站，才能打开贸易市场页面。',
+          '通讯站需要先研究相关科技（T3 解锁）并在母港建造。',
+          '当前检查：世界层识别通讯站 ' + gate.world + ' 座，R1 已建成通讯站 ' + gate.r1 + ' 座。',
+          '建成后点击“刷新”即可进入。',
+        ]);
+        return;
+      }
       let goods = [];
       try { goods = W.marketGoods() || []; } catch (err) { goods = []; }
       if (!Array.isArray(goods)) {
@@ -334,13 +351,12 @@
       history = history.filter(function (t) { return t && allowedIds[t.itemId] && !isForbiddenGood(t.itemId); });
       let resources = {};
       try { resources = typeof W.resources === 'function' ? (W.resources(player) || {}) : {}; } catch (err) { resources = {}; }
-      const gate = A.commStations();
+      const openGate = { ok: true, world: gate.world, r1: gate.r1, playerId: gate.playerId, total: gate.total };
       if (!skeletonBuilt) buildSkeleton();
       let day = 0;
       try { day = typeof dss !== 'undefined' && dss.time && typeof dss.time.day === 'number' ? dss.time.day : 0; } catch (err) { day = 0; }
-      head.subEl.textContent = '玩家：' + leaderName(W, player) + ' · 第 ' + day + ' 天 · 能量块 ' + (Number(resources.energy_block) || 0) +
-        (gate.ok ? '' : ' · 未检测到通讯站');
-      renderContent(W, player, goods, history, resources, gate);
+      head.subEl.textContent = '玩家：' + leaderName(W, player) + ' · 第 ' + day + ' 天 · 能量块 ' + (Number(resources.energy_block) || 0);
+      renderContent(W, player, goods, history, resources, openGate);
       status.set(state.message.text, state.message.kind);
     }
 
