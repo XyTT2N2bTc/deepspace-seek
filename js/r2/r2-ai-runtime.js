@@ -216,12 +216,46 @@
     return day;
   };
 
+  R2.ai.clearLeader = function (leaderId) {
+    var prefix = '__r2_ai_' + leaderId + '__';
+    try {
+      for (var i = globalThis.localStorage.length - 1; i >= 0; i -= 1) {
+        var k = globalThis.localStorage.key(i);
+        if (k && k.indexOf(prefix) === 0) globalThis.localStorage.removeItem(k);
+      }
+    } catch (err) {
+      /* 无存储时忽略 */
+    }
+  };
+  R2.ai.clearAll = function () {
+    try {
+      for (var i = globalThis.localStorage.length - 1; i >= 0; i -= 1) {
+        var k = globalThis.localStorage.key(i);
+        if (k && k.indexOf('__r2_ai_') === 0) globalThis.localStorage.removeItem(k);
+      }
+    } catch (err) {
+      /* 无存储时忽略 */
+    }
+  };
+  R2.ai.destroy = function (leaderId) {
+    var rec = instances.get(leaderId);
+    if (!rec) return;
+    try { if (rec.iframe && rec.iframe.parentNode) rec.iframe.parentNode.removeChild(rec.iframe); } catch (err) { /* 忽略 */ }
+    instances.delete(leaderId);
+    creating.delete(leaderId);
+  };
+  R2.ai.destroyAll = function () {
+    for (var id of Array.from(instances.keys())) R2.ai.destroy(id);
+  };
+
   // 与父游戏日同步；父页面暂停时不会收到 day 事件，实例也自然停止。
   if (typeof dss !== 'undefined' && dss && typeof dss.on === 'function') {
     dss.on('r2_world_start', function () {
       try {
         if (R2.world && typeof R2.world.activeLeaders === 'function') {
           var ids = R2.world.activeLeaders().filter(function (id) { return id !== R2.world.playerLeader(); });
+          R2.ai.destroyAll();
+          for (var ci = 0; ci < ids.length; ci += 1) R2.ai.clearLeader(ids[ci]);
           R2.ai.ensureAll(ids);
         }
       } catch (err) {
@@ -241,6 +275,11 @@
     dss.on('day', function (e) {
       var day = e && typeof e.day === 'number' ? e.day : (dss.time ? dss.time.day : 0);
       R2.ai.advanceTo(day);
+    });
+    dss.on('newgame', function () {
+      // 玩家重新开局时清掉上一局 AI 的独立存档；读档不会触发 newgame。
+      R2.ai.destroyAll();
+      R2.ai.clearAll();
     });
   }
 })();
