@@ -179,6 +179,13 @@
         continue;
       }
       if (!T.isUnlocked(id)) {
+        // T5 工业项目节点排在 T5 舰船之后：先让真实 T5 多舰下水，再解锁工业胜利项目，避免世界层在 T5 舰船前就工业胜利
+        if (id === industryNodeId()) {
+          var t5Hull = playerInfo().culture === 'east' ? 'hull_t5_cn' : 'hull_t5_us';
+          if (!hasHullBuilt(t5Hull)) {
+            return null;
+          }
+        }
         return id;
       }
     }
@@ -846,7 +853,7 @@
     if (T.isBuildingUnlocked('comm_station')) {
       add('comm_station', 1, 'gate');
     }
-    if (T.isBuildingUnlocked('database_terminal')) {
+    if (T.isBuildingUnlocked('database_terminal') && hasHullBuilt(playerInfo().culture === 'east' ? 'hull_t5_cn' : 'hull_t5_us')) {
       add('database_terminal', 1, 'gate');
     }
     // 先补金属产能（冶炼炉/捕获器），再补太阳能/装配/无人机工厂；避免先造一堆工厂把金属花光却没人采矿
@@ -2030,6 +2037,12 @@
 
   function scheduleJobs(st, plan, initialReserve) {
     var jc = makeJobCtx(st, plan, initialReserve);
+    // T5 舰船在 T5 军用节点解锁后优先造件：探索/工业胜利前先保证 T5 多舰真实下水
+    var t5PartsFirst = plan.ship && plan.ship.status === 'parts'
+      && (plan.ship.hullId === 'hull_t5_cn' || plan.ship.hullId === 'hull_t5_us');
+    if (t5PartsFirst) {
+      startAssemblerAsks(jc, 'parts');
+    }
     // 1) 当前活跃研究数据等级所需的阵营中间品（科技链优先，别让后续舰船部件把中间品/电子件吃光）
     startAssemblerAsks(jc, 'inter');
     // 2) 中间品所需的临界结构件与电子件
@@ -2043,8 +2056,10 @@
     }
     // 3) 研究数据（真实研究站 + 研究数据等级）
     startResearchDataJobs(jc);
-    // 4) 当前船的船体/模块部件（真实装配厂配方；科技链缺料时排在中间品之后）
-    startAssemblerAsks(jc, 'parts');
+    // 4) 当前船的船体/模块部件（真实装配厂配方；T5 已在上方优先；其它船在科技链之后）
+    if (!t5PartsFirst) {
+      startAssemblerAsks(jc, 'parts');
+    }
     // 5) 无人机/冶炼/采集/精炼
     startCommodityJobs(jc);
     // 6) 其余结构件/电子件（部件/升级/下一建筑/世界层工业预留）

@@ -278,6 +278,11 @@ test('AI 真实新局整局：T1-T5、研究数据 I-V、多艘船、通讯站/�
   }
 
   const status = R2.aiBrain.status();
+  t.diagnostic('运行结束：首船=' + firstShipDay + ' 通讯站=' + commDay + ' T3船=' + t3ShipDay
+    + ' T4船=' + t4ShipDay + ' T5船=' + t5ShipDay + ' 终端=' + terminalDay
+    + ' 最终科技=' + finalTechDay + ' 工业发起=' + industryStartDay
+    + ' 胜利=' + JSON.stringify(W.winner()) + ' 舰船=' + JSON.stringify(T.getShips().map((s) => s.hullId))
+    + ' blockers=' + JSON.stringify(status.blockers));
   assertStatusSchema(status);
   assert.equal(free.freeCalls, 0, '不得使用 free 放置');
   assert.ok(firstShipDay !== null && firstShipDay <= 650, 'T2 首船太慢：' + firstShipDay);
