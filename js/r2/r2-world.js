@@ -1202,24 +1202,24 @@
     if (!base || !tech) return null;
     // 只认当前 runtime 真实实例的公开方法；缺任一真实能力即视为实例不可用（不做 API 变体回退）。
     const required = [
-      [base, 'networkInventory'],
-      [base, 'networkHas'],
-      [base, 'networkTake'],
-      [base, 'networkAdd'],
-      [tech, 'getCompletedNodes'],
-      [tech, 'getShips'],
-      [tech, 'getTier'],
-      [tech, 'isProjectUnlocked'],
-      [tech, 'removeShip'],
-      [win.dss.build, 'list'],
-      [win.dss.build, 'isBuilt'],
-      [win.dss.build, 'remove'],
-      [win.dss.place, 'state'],
-      [win.dss.place, 'close'],
+      [base, 'networkInventory', 'R2.base.networkInventory'],
+      [base, 'networkHas', 'R2.base.networkHas'],
+      [base, 'networkTake', 'R2.base.networkTake'],
+      [base, 'networkAdd', 'R2.base.networkAdd'],
+      [tech, 'getCompletedNodes', 'R2.tech.getCompletedNodes'],
+      [tech, 'getShips', 'R2.tech.getShips'],
+      [tech, 'getTier', 'R2.tech.getTier'],
+      [tech, 'isProjectUnlocked', 'R2.tech.isProjectUnlocked'],
+      [tech, 'removeShip', 'R2.tech.removeShip'],
+      [win.dss.build, 'list', 'dss.build.list'],
+      [win.dss.build, 'isBuilt', 'dss.build.isBuilt'],
+      [win.dss.build, 'remove', 'dss.build.remove'],
+      [win.dss.place, 'state', 'dss.place.state'],
+      [win.dss.place, 'close', 'dss.place.close'],
     ];
     for (const pair of required) {
       if (!pair[0] || typeof pair[0][pair[1]] !== 'function') {
-        aiCapMissing(leaderId, (pair[0] === base ? 'R2.base.' : pair[0] === tech ? 'R2.tech.' : 'dss.build.') + pair[1]);
+        aiCapMissing(leaderId, pair[2]);
         return null;
       }
     }
@@ -1237,7 +1237,7 @@
       const inv = inst.base.networkInventory();
       return inv && typeof inv === 'object' ? inv : {};
     } catch (err) {
-      void err;
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'inventory_read_failed', 'R2.base.networkInventory');
     }
     return null;
   }
@@ -1245,7 +1245,7 @@
     try {
       return inst.base.networkHas(cost) === true;
     } catch (err) {
-      void err;
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'inventory_check_failed', 'R2.base.networkHas');
     }
     return false;
   }
@@ -1253,7 +1253,7 @@
     try {
       return inst.base.networkTake(cost) === true;
     } catch (err) {
-      void err;
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'inventory_take_failed', 'R2.base.networkTake');
     }
     return false;
   }
@@ -1262,7 +1262,7 @@
       const left = inst.base.networkAdd(items);
       return left && typeof left === 'object' ? left : {};
     } catch (err) {
-      void err;
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'inventory_add_failed', 'R2.base.networkAdd');
     }
     return null;
   }
@@ -3644,6 +3644,7 @@
       const st = brain.status();
       return st && typeof st === 'object' ? st : null;
     } catch (err) {
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'buildings_read_failed', 'dss.build.list/isBuilt');
       return null;
     }
   }
@@ -3783,6 +3784,7 @@
         out.push({ block: e.block, x: e.x, y: e.y, type: e.type, built });
       }
     } catch (err) {
+      aiIntegrationError(leaderId, 'ships_read_failed', 'R2.tech.getShips');
       return null;
     }
     return out;
