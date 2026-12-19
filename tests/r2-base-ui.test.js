@@ -65,6 +65,26 @@ test('缺少 r2-shell 时只告警，不抛错', () => {
   assert.equal(env.ctx.R2.ui.screens, undefined, '没有 shell 时不登记任何屏幕');
 });
 
+test('多配方辅助：tech 配方门禁与无人机不足提示', () => {
+  const env = load(R1.concat(UI));
+  const R2 = env.ctx.R2;
+  const ui = R2.ui.baseUi;
+  assert.equal(typeof ui.recipeAvailable, 'function');
+  assert.equal(typeof ui.droneHintText, 'function');
+  // base 的船体/模块配方本身不带 unlock，必须再由 tech.isRecipeUnlocked 判定
+  assert.equal(ui.recipeAvailable({ key: 'make_hull_t2_explorer', unlocked: true }), true, '没有 R2.tech 时退到 base.unlocked');
+  R2.tech = { isRecipeUnlocked: (key) => key !== 'make_hull_t2_explorer' };
+  assert.equal(ui.recipeAvailable({ key: 'make_hull_t2_explorer', unlocked: true }), false, 'tech 未解锁时不可用');
+  assert.equal(ui.recipeAvailable({ key: 'structure', unlocked: true }), true);
+  assert.equal(ui.recipeAvailable({ key: 'electronics', unlocked: false }), false, 'base 未解锁时不可用');
+  assert.equal(ui.recipeAvailable(null), false);
+  assert.match(ui.reasonText({ reason: 'no_drone' }), /空闲货运无人机不足/);
+  assert.match(ui.reasonText({ reason: 'no_work_drone' }), /空闲工程无人机不足/);
+  assert.equal(ui.droneHintText('no_drone', { free: 2, total: 4 }), '（可用 2/总 4）→ 可关闭自动循环或造无人机工厂');
+  assert.match(ui.droneHintText('no_work_drone', null), /^→ 可关闭自动循环或造无人机工厂$/);
+  assert.equal(ui.droneHintText('compute', { free: 1, total: 2 }), '', '其它原因不追加无人机提示');
+});
+
 test('样式与脚本不画程序化美术', () => {
   const css = fs.readFileSync(path.join(ROOT, 'js', 'r2', 'r2-base-ui.css'), 'utf8');
   assert.doesNotMatch(css, /gradient\(|box-shadow|text-shadow|border-radius/i, '不得用 CSS 渐变/阴影/圆角作画');
@@ -72,4 +92,10 @@ test('样式与脚本不画程序化美术', () => {
   assert.doesNotMatch(js, /getContext\s*\(|createElement\(\s*['"]canvas['"]\s*\)/, '不得使用 Canvas 绘制');
   assert.match(js, /R2\.ui\.register\(\s*['"]base['"]/, '必须登记 base 屏幕');
   assert.match(js, /assets\/r2\//, '经由 R2.ui 的 asset 读取手绘素材');
+  assert.match(js, /'recipesFor'/, '多配方列表须读取 R2.base.recipesFor');
+  assert.match(js, /R2\.base\.selectRecipe|'selectRecipe'/, '切换配方须调用 R2.base.selectRecipe');
+  assert.match(js, /'selectedRecipeKey'/, '当前配方须读取 R2.base.selectedRecipeKey');
+  assert.match(js, /'setResearchDataLevel'/, '研究站等级切换须接到 tech/base 的 setResearchDataLevel');
+  assert.match(js, /在产配方/, '选中面板须显示自动循环当前在产配方');
+  assert.match(js, /可关闭自动循环或造无人机工厂/, '无人机不足文案须给出可行对策');
 });
