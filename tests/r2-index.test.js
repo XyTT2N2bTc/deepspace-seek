@@ -29,6 +29,7 @@ const scripts = [
   'js/r2/r2-tech-data.js',
   'js/r2/r2-tech-research.js',
   'js/r2/r2-tech-shipyard.js',
+  'js/r2/r2-ai-runtime.js',
   'js/r2/r2-world-data.js',
   'js/r2/r2-world.js',
   'js/r2/r2-bridge.js',
