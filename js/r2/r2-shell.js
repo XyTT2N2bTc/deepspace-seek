@@ -127,7 +127,30 @@
       });
       nav.appendChild(btn);
     }
+    if (typeof dss !== 'undefined' && dss.time && typeof dss.time.setPaused === 'function' && ids.length > 0) {
+      const pause = document.createElement('button');
+      pause.type = 'button';
+      pause.className = 'r2-tab' + (dss.time.paused ? ' active' : '');
+      pause.textContent = dss.time.paused ? '继续' : '暂停';
+      pause.title = '暂停/继续全局时钟（P）';
+      pause.addEventListener('click', function () {
+        togglePause();
+      });
+      nav.appendChild(pause);
+    }
   };
+
+  /** 切换全局暂停。设计确认暂停是全局的，研究/产线/倒计时/战斗都停。 */
+  function togglePause() {
+    if (typeof dss === 'undefined' || !dss.time) return;
+    if (R2.ui.current === 'leader') return;
+    if (!dss.time.pauseUnlocked) dss.time.pauseUnlocked = true;
+    const next = !dss.time.paused;
+    if (typeof dss.time.setPaused === 'function') dss.time.setPaused(next);
+    R2.ui.renderNav();
+  }
+
+  R2.ui.togglePause = togglePause;
 
   /** 切换全屏屏幕；id 未登记时只告警并保持现场。 */
   R2.ui.show = function (id, arg) {
@@ -171,6 +194,7 @@
     if (!R2.ui.hasDom() || R2.ui.booted) return;
     R2.ui.ensure();
     R2.ui.booted = true;
+    if (typeof dss !== 'undefined' && dss.time) dss.time.pauseUnlocked = true;
     R2.ui.renderNav();
     let leader = R2.state.leader;
     if (!leader && globalThis.R2 && R2.world && typeof R2.world.playerLeader === 'function') {
@@ -198,6 +222,14 @@
   if (typeof dss !== 'undefined' && dss && typeof dss.on === 'function') {
     dss.on('boot', function () {
       R2.ui.boot();
+    });
+  }
+  if (typeof document !== 'undefined' && document && typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', function (ev) {
+      if (!ev || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (String(ev.key || '').toLowerCase() !== 'p') return;
+      if (!R2.ui.booted) return;
+      togglePause();
     });
   }
 })();
