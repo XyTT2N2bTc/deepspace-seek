@@ -510,7 +510,16 @@
       if (typeof dss !== 'undefined' && dss.build && typeof dss.build.list === 'function' && typeof dss.build.isBuilt === 'function') {
         const rows = dss.build.list({ type: 'comm_station' });
         for (const row of rows) {
-          if (dss.build.isBuilt({ block: row.block, x: row.x, y: row.y })) r1Count += 1;
+          if (!dss.build.isBuilt({ block: row.block, x: row.x, y: row.y })) continue;
+          // 有世界层殖民地记录时只算玩家自己的殖民地；没有记录（纯 R1 测试）时按玩家的建筑计入
+          let owned = true;
+          try {
+            if (W && typeof W.colonyOfBlock === 'function') {
+              const col = W.colonyOfBlock(row.block);
+              if (col && col.owner && playerId && col.owner !== playerId) owned = false;
+            }
+          } catch (err) { /* 忽略，按玩家建筑计 */ }
+          if (owned) r1Count += 1;
         }
       }
     } catch (err) { r1Count = 0; }
