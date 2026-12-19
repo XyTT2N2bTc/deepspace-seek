@@ -1009,11 +1009,11 @@
     seconds: 20,
     power: 200,
     unlocks: unlock({
-      buildings: ['research_station_3', 'deep_space_scan_array'],
+      buildings: ['research_station_3', 'deep_space_scan_array', 'comm_station'],
       recipes: ['research_data_3'],
       researchStationLevel: 3,
     }),
-    desc: '解锁研究站 III、研究数据 III、深空扫描阵列。',
+    desc: '解锁研究站 III、研究数据 III、深空扫描阵列与通讯站。',
   });
   defineNode({
     id: 'east_t3_mass_production',
@@ -1090,11 +1090,11 @@
     seconds: 30,
     power: 400,
     unlocks: unlock({
-      buildings: ['research_station_4', 'deep_space_beacon', 'comm_station'],
+      buildings: ['research_station_4', 'deep_space_beacon'],
       recipes: ['research_data_4'],
       researchStationLevel: 4,
     }),
-    desc: '解锁研究站 IV、研究数据 IV、深空信标；并解锁通讯站（外交/贸易页面需要）。',
+    desc: '解锁研究站 IV、研究数据 IV、深空信标。',
   });
   defineNode({
     id: 'east_t4_smart_swarm',
@@ -1250,11 +1250,11 @@
     seconds: 20,
     power: 200,
     unlocks: unlock({
-      buildings: ['research_station_3', 'quantum_sensor'],
+      buildings: ['research_station_3', 'quantum_sensor', 'comm_station'],
       recipes: ['research_data_3'],
       researchStationLevel: 3,
     }),
-    desc: '解锁研究站 III、研究数据 III、量子传感器。',
+    desc: '解锁研究站 III、研究数据 III、量子传感器与通讯站。',
   });
   defineNode({
     id: 'west_t3_modular_design',
@@ -1331,11 +1331,11 @@
     seconds: 30,
     power: 400,
     unlocks: unlock({
-      buildings: ['research_station_4', 'quantum_observation_array', 'comm_station'],
+      buildings: ['research_station_4', 'quantum_observation_array'],
       recipes: ['research_data_4'],
       researchStationLevel: 4,
     }),
-    desc: '解锁研究站 IV、研究数据 IV、量子观测阵列；并解锁通讯站（外交/贸易页面需要）。',
+    desc: '解锁研究站 IV、研究数据 IV、量子观测阵列。',
   });
   defineNode({
     id: 'west_t4_adaptive_modules',
