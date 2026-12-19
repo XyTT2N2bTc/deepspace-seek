@@ -79,14 +79,7 @@
     R2.base.state = s;
   };
 
-  dss.save.register('r2_base', {
-    save: function () {
-      return R2.base.saveState();
-    },
-    load: function (data) {
-      R2.base.loadState(data);
-    },
-  });
+  dss.save.register('r2_base', { save: function () { return R2.base.saveState(); }, load: function (data) { R2.base.loadState(data); } });
 
   // ===================== 新开局覆写（后注册的 newgame 钩子） =====================
 
