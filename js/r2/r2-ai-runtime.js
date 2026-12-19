@@ -25,6 +25,7 @@
   var instances = new Map();
   var creating = new Map();
   var ready = false;
+  var halted = false;
   var root = typeof document !== 'undefined' ? document : null;
 
   function storageCall(prefix, op, key, value) {
@@ -210,11 +211,20 @@
   }
 
   R2.ai.advanceTo = function (day) {
+    if (halted) return day;
     for (var rec of instances.values()) {
       advanceOne(rec, day);
     }
     return day;
   };
+  /** 对局结束/淘汰/退出时冻结所有实例；新开局或读档时恢复。 */
+  R2.ai.setHalted = function (on) {
+    halted = !!on;
+    return halted;
+  };
+  R2.ai.haltAll = function () { return R2.ai.setHalted(true); };
+  R2.ai.resumeAll = function () { return R2.ai.setHalted(false); };
+  R2.ai.isHalted = function () { return halted; };
 
   R2.ai.clearLeader = function (leaderId) {
     var prefix = '__r2_ai_' + leaderId + '__';
@@ -243,6 +253,7 @@
     try { if (rec.iframe && rec.iframe.parentNode) rec.iframe.parentNode.removeChild(rec.iframe); } catch (err) { /* 忽略 */ }
     instances.delete(leaderId);
     creating.delete(leaderId);
+    R2.ai.clearLeader(leaderId);
   };
   R2.ai.destroyAll = function () {
     for (var id of Array.from(instances.keys())) R2.ai.destroy(id);
@@ -255,6 +266,7 @@
         if (R2.world && typeof R2.world.activeLeaders === 'function') {
           var ids = R2.world.activeLeaders().filter(function (id) { return id !== R2.world.playerLeader(); });
           R2.ai.destroyAll();
+          R2.ai.resumeAll();
           for (var ci = 0; ci < ids.length; ci += 1) R2.ai.clearLeader(ids[ci]);
           R2.ai.ensureAll(ids);
         }
@@ -266,6 +278,10 @@
       try {
         if (R2.world && typeof R2.world.isStarted === 'function' && R2.world.isStarted()) {
           var ids = R2.world.activeLeaders().filter(function (id) { return id !== R2.world.playerLeader(); });
+          try {
+            var v = R2.world.victory && R2.world.victory();
+            R2.ai.setHalted(!!(v && v.gameOver));
+          } catch (err2) { /* 按未结束处理 */ }
           R2.ai.ensureAll(ids);
         }
       } catch (err) {
@@ -280,6 +296,11 @@
       // 玩家重新开局时清掉上一局 AI 的独立存档；读档不会触发 newgame。
       R2.ai.destroyAll();
       R2.ai.clearAll();
+      R2.ai.resumeAll();
+    });
+    dss.on('r2_world_victory', function () {
+      // 对局结束；已淘汰的实例由世界层 destroy，其余实例由本运行层冻结。
+      R2.ai.haltAll();
     });
   }
 })();
