@@ -1,0 +1,647 @@
+/* R2 母港/殖民地界面（r2-base-ui.js）布局样式。只做布局、定位、缩放、透明度；所有美术来自 assets/r2/ 用户手绘 PNG。 */
+#r2-root .r2-base {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px 94px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#r2-root .r2-base *,
+#r2-root .r2-base *::before,
+#r2-root .r2-base *::after {
+  box-sizing: border-box;
+}
+
+/* 面板紧凑边距（仍使用 r2.css 里 9-slice 的手绘框体） */
+#r2-root .r2-base .r2-panel-small {
+  border-width: 12px;
+  padding: 4px 10px;
+}
+#r2-root .r2-base .r2-panel {
+  border-width: 16px;
+  padding: 6px 12px;
+}
+
+/* 顶部 HUD */
+#r2-root .r2-base .r2-base-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+#r2-root .r2-base .r2-base-toprow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-leader {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 196px;
+  min-height: 54px;
+}
+#r2-root .r2-base .r2-base-portrait {
+  display: block;
+  height: 46px;
+  width: auto;
+  max-width: 56px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#r2-root .r2-base .r2-base-leader-name {
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: bold;
+}
+#r2-root .r2-base .r2-base-leader-sub {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.8;
+}
+#r2-root .r2-base .r2-base-time {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 168px;
+}
+#r2-root .r2-base .r2-base-date {
+  font-size: 24px;
+  line-height: 1.05;
+  letter-spacing: 1px;
+  font-weight: bold;
+}
+#r2-root .r2-base .r2-base-daysub {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.82;
+}
+#r2-root .r2-base .r2-base-time-state {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.82;
+}
+#r2-root .r2-base .r2-base-compute {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-compute-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-hudicon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#r2-root .r2-base .r2-base-compute-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+#r2-root .r2-base .r2-base-compute-main {
+  font-size: 17px;
+  font-weight: bold;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#r2-root .r2-base .r2-base-compute-sub {
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#r2-root .r2-base .r2-base-power-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.2;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-power-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#r2-root .r2-base .r2-base-compute .r2-base-compbar {
+  width: 100%;
+  height: 12px;
+  margin-left: 32px;
+  max-width: 320px;
+}
+#r2-root .r2-base .r2-base-compute .r2-bar-fill {
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+}
+#r2-root .r2-base .r2-base-res {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+#r2-root .r2-base .r2-base-res-title {
+  font-size: 15px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-reschips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-hudchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-hudchip .r2-base-hudicon {
+  width: 24px;
+  height: 24px;
+}
+#r2-root .r2-base .r2-base-hudchip b {
+  font-size: 15px;
+}
+#r2-root .r2-base .r2-base-resname {
+  opacity: 0.85;
+}
+#r2-root .r2-base .r2-base-fleet {
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0.82;
+}
+
+/* 主区：地图 + 侧栏 */
+#r2-root .r2-base .r2-base-main {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-mapwrap {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 4px;
+}
+#r2-root .r2-base .r2-base-maphead {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+#r2-root .r2-base .r2-base-maptitle {
+  font-size: 19px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-colonies {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-maptools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+#r2-root .r2-base .r2-base-mapview {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
+}
+#r2-root .r2-base .r2-base-map {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+#r2-root .r2-base .r2-base-map * {
+  pointer-events: none;
+}
+#r2-root .r2-base .r2-base-tiles,
+#r2-root .r2-base .r2-base-buildings {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+#r2-root .r2-base .r2-base-tile {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+#r2-root .r2-base .r2-base-bld {
+  position: absolute;
+}
+#r2-root .r2-base .r2-base-bld-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+#r2-root .r2-base .r2-base-bld-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.1;
+  word-break: break-all;
+}
+#r2-root .r2-base .r2-base-ring {
+  position: absolute;
+  display: none;
+  object-fit: fill;
+}
+#r2-root .r2-base .r2-base-ghost {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+#r2-root .r2-base .r2-base-ghost-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+#r2-root .r2-base .r2-base-ghost-label {
+  position: relative;
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.1;
+  word-break: break-all;
+}
+#r2-root .r2-base .r2-base-mapempty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  text-align: center;
+  padding: 20px;
+}
+#r2-root .r2-base .r2-base-mapstatus {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 20px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+#r2-root .r2-base .r2-base-status-left {
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-all;
+}
+#r2-root .r2-base .r2-base-status-right {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+/* 侧栏 */
+#r2-root .r2-base .r2-base-side {
+  flex: 0 0 356px;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#r2-root .r2-base .r2-base-inspector {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 4px;
+}
+#r2-root .r2-base .r2-base-insp-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#r2-root .r2-base .r2-base-insp-title {
+  font-size: 19px;
+  font-weight: bold;
+}
+#r2-root .r2-base .r2-base-insp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-size: 14px;
+  line-height: 1.3;
+  padding-right: 2px;
+}
+#r2-root .r2-base .r2-base-sec {
+  margin: 0 0 8px 0;
+}
+#r2-root .r2-base .r2-base-sec-title {
+  font-size: 15px;
+  font-weight: bold;
+  margin: 0 0 3px 0;
+}
+#r2-root .r2-base .r2-base-line {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 1px 0;
+}
+#r2-root .r2-base .r2-base-k {
+  flex: 0 0 74px;
+  opacity: 0.72;
+}
+#r2-root .r2-base .r2-base-v {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-all;
+}
+#r2-root .r2-base .r2-base-big {
+  font-size: 21px;
+  font-weight: bold;
+  line-height: 1.15;
+}
+#r2-root .r2-base .r2-base-desc {
+  margin: 2px 0 6px 0;
+  opacity: 0.9;
+}
+#r2-root .r2-base .r2-base-muted {
+  opacity: 0.72;
+}
+#r2-root .r2-base .r2-base-items {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 2px 0;
+}
+#r2-root .r2-base .r2-base-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-item b {
+  font-size: 13px;
+}
+#r2-root .r2-base .r2-base-itemicon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#r2-root .r2-base .r2-slot.r2-base-chip-slot {
+  width: 34px;
+  height: 34px;
+  position: relative;
+  flex: 0 0 auto;
+}
+#r2-root .r2-base .r2-base-chipimg {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  object-fit: contain;
+  display: block;
+}
+#r2-root .r2-base .r2-base-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 4px 0;
+}
+#r2-root .r2-base .r2-base-btn.r2-base-mini {
+  min-width: 0;
+  min-height: 0;
+  padding: 1px 8px;
+  font-size: 14px;
+  border-width: 8px;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-btn.r2-base-mini:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#r2-root .r2-base .r2-base-barline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+}
+#r2-root .r2-base .r2-base-barline .r2-bar {
+  flex: 1 1 auto;
+  min-width: 60px;
+  width: auto;
+  height: 15px;
+}
+#r2-root .r2-base .r2-base-barline .r2-bar-fill {
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+}
+#r2-root .r2-base .r2-base-confirm {
+  margin: 4px 0;
+  font-size: 13px;
+}
+#r2-root .r2-base .r2-base-scanrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+/* 底部建造栏（导航保留在更下方） */
+#r2-root .r2-base .r2-base-build {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+}
+#r2-root .r2-base .r2-base-buildhead {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+#r2-root .r2-base .r2-base-buildtitle {
+  font-size: 18px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-cats {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+#r2-root .r2-base .r2-base-buildhint {
+  flex: 1 1 auto;
+  min-width: 120px;
+  font-size: 13px;
+  opacity: 0.8;
+  text-align: right;
+}
+#r2-root .r2-base .r2-base-cards {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 0 3px 0;
+  min-height: 0;
+}
+#r2-root .r2-base .r2-base-cards-empty {
+  font-size: 14px;
+  opacity: 0.8;
+  padding: 8px 0;
+}
+#r2-root .r2-base .r2-btn.r2-base-card {
+  flex: 0 0 132px;
+  width: 132px;
+  height: 92px;
+  min-width: 0;
+  min-height: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 2px 4px;
+  border-width: 10px;
+  font-size: 13px;
+  line-height: 1.15;
+  white-space: normal;
+  overflow: hidden;
+}
+#r2-root .r2-base .r2-base-card-slot {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  position: relative;
+  overflow: hidden;
+}
+#r2-root .r2-base .r2-base-card-img {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  object-fit: contain;
+  display: block;
+}
+#r2-root .r2-base .r2-base-card-name {
+  font-size: 13px;
+  font-weight: bold;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#r2-root .r2-base .r2-base-card-meta {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+#r2-root .r2-base .r2-base-card-cost {
+  font-size: 11px;
+  opacity: 0.9;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 标签页（殖民地切换 / 建造分类）紧凑版，仍用 r2.css 的 tab 手绘框 */
+#r2-root .r2-base .r2-tab.r2-base-colony {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 7px;
+  font-size: 14px;
+  border-width: 9px;
+}
+#r2-root .r2-base .r2-tab.r2-base-cat {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 7px;
+  font-size: 14px;
+  border-width: 9px;
+}
+#r2-root .r2-base .r2-tab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 屏幕内提示条 */
+#r2-root .r2-base .r2-base-flash {
+  position: absolute;
+  left: 50%;
+  bottom: 98px;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: 76vw;
+  pointer-events: none;
+  font-size: 16px;
+  white-space: normal;
+  text-align: center;
+}
