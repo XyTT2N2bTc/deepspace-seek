@@ -1,0 +1,247 @@
+/* R2 UI 布局与手绘图片框体。这里只做布局、定位、缩放；所有美术都来自 assets/r2/ 下用户手绘的 PNG。 */
+#r2-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  font-family: "KaiTi", "STKaiti", "Kaiti SC", "Songti SC", "Noto Serif CJK SC", serif;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#r2-root .r2-screen {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+#r2-root .r2-nav {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 20;
+}
+#r2-root .r2-nav[hidden] {
+  display: none;
+}
+#r2-root .r2-panel {
+  box-sizing: border-box;
+  border: 32px solid transparent;
+  border-image-source: url("../../assets/r2/ui/panel.png");
+  border-image-slice: 64 fill;
+  border-image-width: 32px;
+  border-image-repeat: stretch;
+  padding: 24px;
+  color: #111;
+}
+#r2-root .r2-panel-small {
+  box-sizing: border-box;
+  border: 20px solid transparent;
+  border-image-source: url("../../assets/r2/ui/panel_small.png");
+  border-image-slice: 40 fill;
+  border-image-width: 20px;
+  border-image-repeat: stretch;
+  padding: 12px;
+  color: #111;
+}
+#r2-root .r2-btn,
+#r2-root .r2-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 16px solid transparent;
+  border-image-source: url("../../assets/r2/ui/button.png");
+  border-image-slice: 32 fill;
+  border-image-width: 16px;
+  border-image-repeat: stretch;
+  background: none;
+  color: #111;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#r2-root .r2-btn {
+  min-width: 144px;
+  min-height: 48px;
+  padding: 0 16px;
+  font-size: 21px;
+}
+#r2-root .r2-btn:hover {
+  border-image-source: url("../../assets/r2/ui/button_hover.png");
+}
+#r2-root .r2-btn:active,
+#r2-root .r2-btn.selected {
+  border-image-source: url("../../assets/r2/ui/button_pressed.png");
+}
+#r2-root .r2-tab {
+  min-width: 104px;
+  min-height: 48px;
+  padding: 0 12px;
+  font-size: 20px;
+  border-image-source: url("../../assets/r2/ui/tab.png");
+}
+#r2-root .r2-tab.active {
+  border-image-source: url("../../assets/r2/ui/tab_active.png");
+}
+#r2-root .r2-tab:hover {
+  border-image-source: url("../../assets/r2/ui/tab_active.png");
+}
+#r2-root .r2-slot {
+  display: inline-block;
+  width: 64px;
+  height: 64px;
+  background-image: url("../../assets/r2/ui/slot.png");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  box-sizing: border-box;
+}
+#r2-root .r2-icon-frame {
+  background-image: url("../../assets/r2/ui/icon_frame.png");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+#r2-root .r2-bar {
+  position: relative;
+  width: 256px;
+  height: 24px;
+  background-image: url("../../assets/r2/ui/bar_frame.png");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+}
+#r2-root .r2-bar-fill {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  width: 0;
+  background-image: url("../../assets/r2/ui/bar_fill.png");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: left center;
+}
+#r2-root .r2-tooltip {
+  box-sizing: border-box;
+  border: 20px solid transparent;
+  border-image-source: url("../../assets/r2/ui/tooltip.png");
+  border-image-slice: 32 fill;
+  border-image-width: 20px;
+  border-image-repeat: stretch;
+  padding: 10px;
+  color: #111;
+}
+#r2-root .r2-hidden {
+  display: none !important;
+}
+#r2-root .r2-fill {
+  position: absolute;
+  inset: 0;
+}
+#r2-root .r2-title {
+  font-size: 28px;
+  letter-spacing: 2px;
+}
+#r2-root .r2-muted {
+  opacity: 0.72;
+}
+#r2-root .r2-ink {
+  color: #111;
+}
+#r2-root .r2-paper {
+  color: #111;
+}
+
+/* 领袖选择 */
+.r2-leader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.2vh;
+  padding: 2vh 3vw 3vh;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+.r2-leader-logo {
+  height: 13vh;
+  max-width: 58vw;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+.r2-leader-title-fallback {
+  font-size: 64px;
+  letter-spacing: 18px;
+  line-height: 1.1;
+  text-align: center;
+  flex: 0 0 auto;
+}
+.r2-leader-logo.r2-hidden + .r2-leader-title-fallback {
+  display: block;
+}
+.r2-leader-title-fallback.r2-hidden {
+  display: none;
+}
+.r2-leader-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1.2vw 1.8vw;
+  width: 86vw;
+  flex: 1 1 auto;
+  align-content: center;
+  justify-items: center;
+  min-height: 0;
+}
+.r2-leader-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+.r2-leader-portrait {
+  height: 25vh;
+  max-width: 100%;
+  object-fit: contain;
+  transition: transform 0.12s ease;
+}
+.r2-leader-card:hover .r2-leader-portrait,
+.r2-leader-card.selected .r2-leader-portrait {
+  transform: scale(1.055);
+}
+.r2-leader-name {
+  font-size: 22px;
+  line-height: 1.1;
+}
+.r2-leader-culture {
+  font-size: 15px;
+  opacity: 0.72;
+}
+.r2-leader-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.r2-leader-hint {
+  font-size: 16px;
+  opacity: 0.82;
+  min-height: 22px;
+  flex: 0 0 auto;
+}
