@@ -73,7 +73,7 @@
     for (const leader of list) {
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'r2-leader-card';
+      card.className = 'r2-leader-card' + (leader.id === picked ? ' selected' : '');
       card.dataset.leader = leader.id;
       const portrait = R2.ui.img('leaders/' + leader.id + '.png', leader.name, 'r2-leader-portrait');
       card.appendChild(portrait);
