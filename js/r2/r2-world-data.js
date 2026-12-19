@@ -32,20 +32,13 @@ R2.world.cfg = Object.assign({
   shipDefensePerTier: 5,
   // —— 数据库核心物品 ——
   coreItemId: 'db_core',
-  // —— AI 抽象经济 ——
-  aiShipCost: { metal: 25, energy_block: 2 }, // AI 造/重建舰船
-  aiRebuildDays: 10, // AI 舰毁后重建天数
-  aiTerminalCost: { metal: 40, structure: 4, energy_block: 2 },
-  aiCommStationCost: { metal: 25, energy_block: 1 },
-  aiColonyCost: { metal: 30, energy_block: 2 },
-  aiCoreCost: { metal: 35, energy_block: 3 },
-  aiResearchNeed: { 1: 50, 2: 70, 3: 100, 4: 130 }, // 从 tier n 升到 n+1 需要的累计研究点（每层清零重算；平衡 A 加倍）
-  aiFinalTechNeed: 30, // tier5 后解锁最终科技所需研究点
-  aiResearchBase: 0.5, // AI 每日基础研究点（平衡 A 减半）
-  aiResearchPerTier: 0.06,
-  aiResearchPerColony: 0.05,
+  // —— AI 战略层（只保留地图/外交/市场策略参数；AI 资源、科技、舰船、终端、基地全部来自 R2.ai 真实实例）——
   aiColonyCapBase: 3, // AI 殖民地上限 = base + tier
   aiCoreCapMax: 5,
+  aiMarketBuyLimit: 10, // 每个市场周期每种物资最多买入数量
+  aiMarketSellLimit: 10, // 每个市场周期每种物资最多卖出数量
+  aiMarketEnergyReserve: 20, // 为 AI 采购时保留的真实能量块下限
+  aiMarketSellReserve: 10, // needs 未列出的物资卖出时保留的安全库存
   // —— 外交 ——
   proposalTtl: 30, // 待处理提案过期天数
   aiAllianceThreshold: 0.55, // AI 接受结盟的评分阈值
@@ -63,7 +56,7 @@ R2.world.cfg = Object.assign({
 }, R2.world.cfg || {});
 
 R2.worldData = {
-  // 初始物资（与设计 v0.2 一致；玩家在 R1 走自己的库存，AI 用抽象 res）
+  // 初始物资（与设计 v0.2 一致；玩家在 R1 走自己的库存；AI 的资源只来自 R2.ai 真实实例库存）
   initialResources: { metal: 100, ore: 50, energy_block: 5, cargo_drone: 4, work_drone: 16 },
   initialTechTier: 1,
   victoryLines: {
@@ -189,6 +182,33 @@ R2.worldData = {
     l.marker = l.markerId;
     l.color = l.colorId;
     l.home = l.homePort;
+  }
+})();
+
+// 独有/最终科技节点 ID 与 R2.tech 实际节点对齐（旧世界层 ID 保留在 legacyId，仅作兼容展示）。
+(function alignTechNodeIds() {
+  const TECH = {
+    deepseek: ['t3_specialty_deepseek_open_workshop', 'final_deepseek_compute_tide'],
+    qwen: ['t3_specialty_qwen_parallel_assembly', 'final_qwen_qianwen_matrix'],
+    kimi: ['t3_specialty_kimi_deep_mapping', 'final_kimi_long_night_beacon'],
+    glm: ['t3_specialty_glm_scheduling_algorithm', 'final_glm_zhipu_deduction'],
+    gpt: ['t3_specialty_gpt_toolchain', 'final_gpt_generative_line'],
+    claude: ['t3_specialty_claude_defense_protocol', 'final_claude_charter_bulwark'],
+    gemini: ['t3_specialty_gemini_multimodal_perception', 'final_gemini_multimodal_starmap'],
+    grok: ['t3_specialty_grok_aggressive_design', 'final_grok_star_killer'],
+  };
+  const techLeaders = R2.tech && R2.tech.leaders ? R2.tech.leaders : null;
+  for (const l of R2.worldData.leaders) {
+    const pair = TECH[l.id];
+    const techDef = techLeaders && techLeaders[l.id] ? techLeaders[l.id] : null;
+    const uniqueNode = techDef && techDef.specialtyNode ? techDef.specialtyNode : (pair ? pair[0] : l.uniqueTech.id);
+    const finalNode = techDef && techDef.finalNode ? techDef.finalNode : (pair ? pair[1] : l.finalTech.id);
+    l.uniqueTech.legacyId = l.uniqueTech.legacyId || l.uniqueTech.id;
+    l.finalTech.legacyId = l.finalTech.legacyId || l.finalTech.id;
+    l.uniqueTech.id = uniqueNode;
+    l.finalTech.id = finalNode;
+    l.techUniqueNode = uniqueNode;
+    l.techFinalNode = finalNode;
   }
 })();
 

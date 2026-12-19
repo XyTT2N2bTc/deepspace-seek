@@ -171,6 +171,9 @@
     return coloniesOf(id).filter(function (c) { return c.hasCore; });
   }
   function coreCount(id) {
+    const l = getLeader(id);
+    // AI 的世界核心数只看真实实例 wormhole_core 数量（初始的 1 是设计给每位领袖的起始核心，实例就绪后由真实数量覆盖）。
+    if (l && l.ai) return typeof l.realCoreCount === 'number' ? l.realCoreCount : 0;
     return coreColonies(id).length;
   }
   function colonyByBlock(block) {
@@ -259,11 +262,18 @@
         attack: cfg.shipAttackBase,
         defense: cfg.shipDefenseBase,
         rebuildDay: null,
+        sourceShipId: null,
+        retiredShipIds: [],
+        hullId: null,
+        moduleIds: [],
       },
       tech: { tier: DATA.initialTechTier, points: 0, finalPoints: 0, final: false, nodes: {}, unique: [] },
       projects: { industry: false, exploration: false },
       industry: { active: false, progress: 0, needed: cfg.industryDays, startedDay: null, doneDay: null },
-      res: clone(DATA.initialResources),
+      // 仅玩家 world-only/旧兼容使用 leader.res；AI 的资源只来自真实 R2.ai 实例库存，初始为空。
+      res: def.id === S.playerId ? clone(DATA.initialResources) : {},
+      realCoreCount: def.id === S.playerId ? 0 : 1,
+      aiReady: false,
       map: { knownSystems: [], knownLanes: [], visited: [], scanned: [], knownPois: [] },
       met: {},
       commStations: 0,
@@ -984,12 +994,17 @@
       leaderId = S.playerId;
     }
     requireStarted();
-    return enableShip(actor(leaderId), opts);
+    const id = actor(leaderId);
+    const l = requireLeader(id);
+    if (l.ai) return { ok: false, reason: 'ai_ship_from_instance_only' };
+    return enableShip(id, opts);
   };
   W.spawnShip = W.enableShip;
   W.rebuildShip = function (leaderId, opts) {
     requireStarted();
-    return enableShip(actor(leaderId), opts);
+    const l = requireLeader(actor(leaderId));
+    if (l.ai) return { ok: false, reason: 'ai_ship_from_instance_only' };
+    return enableShip(l.id, opts);
   };
   W.syncShip = function (leaderId, patch) {
     if (patch === undefined && leaderId && typeof leaderId === 'object') {
@@ -998,6 +1013,7 @@
     }
     requireStarted();
     const l = requireLeader(actor(leaderId));
+    if (l.ai) return { ok: false, reason: 'ai_ship_from_instance_only' };
     const p = patch || {};
     const ship = l.ship;
     const fields = ['cargoCap', 'fuelCap', 'fuel', 'attack', 'defense', 'system'];
@@ -1165,8 +1181,120 @@
   function useR1(leaderId) {
     return r1Containers(leaderId).length > 0;
   }
+  // —— R2.ai 真实实例适配（AI 的库存/科技/舰船/建筑只来自隔离 iframe 实例；无实例=不可用，绝不回退抽象）——
+  /**
+   * 解析某 AI 的真实实例。返回 { rec, win, base, tech, dss }；未 ready/缺模块返回 null。
+   * 世界层不修改实例的科技/基地/船坞，只读取并执行真实库存扣加与离屏战果回写。
+   */
+  function aiInstanceFor(leaderId) {
+    const AI = root.R2 && root.R2.ai;
+    if (!AI || typeof AI.get !== 'function') return null;
+    let rec = null;
+    try {
+      rec = AI.get(leaderId);
+    } catch (err) {
+      rec = null;
+    }
+    if (!rec || rec.ready !== true || !rec.win || !rec.win.R2 || !rec.win.dss) return null;
+    const win = rec.win;
+    const base = win.R2.base;
+    const tech = win.R2.tech;
+    if (!base || !tech) return null;
+    // 只认当前 runtime 真实实例的公开方法；缺任一真实能力即视为实例不可用（不做 API 变体回退）。
+    const required = [
+      [base, 'networkInventory'],
+      [base, 'networkHas'],
+      [base, 'networkTake'],
+      [base, 'networkAdd'],
+      [tech, 'getCompletedNodes'],
+      [tech, 'getShips'],
+      [tech, 'getTier'],
+      [tech, 'isProjectUnlocked'],
+      [tech, 'removeShip'],
+      [win.dss.build, 'list'],
+      [win.dss.build, 'isBuilt'],
+      [win.dss.build, 'remove'],
+      [win.dss.place, 'state'],
+      [win.dss.place, 'close'],
+    ];
+    for (const pair of required) {
+      if (!pair[0] || typeof pair[0][pair[1]] !== 'function') {
+        aiCapMissing(leaderId, (pair[0] === base ? 'R2.base.' : pair[0] === tech ? 'R2.tech.' : 'dss.build.') + pair[1]);
+        return null;
+      }
+    }
+    return { rec, win, base, tech, dss: win.dss };
+  }
+  /** 实例真实能力缺失的显式记录（每领袖每能力只报一次）。 */
+  function aiCapMissing(leaderId, what) {
+    if (dss && typeof dss.warnOnce === 'function') {
+      dss.warnOnce('r2world:ai_cap:' + leaderId + ':' + what, '[R2.world] R2.ai 实例缺少真实接口，视为不可用：' + leaderId + ' ' + what);
+    }
+    return null;
+  }
+  function aiInventoryOf(inst) {
+    try {
+      const inv = inst.base.networkInventory();
+      return inv && typeof inv === 'object' ? inv : {};
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+  function aiHasItems(inst, cost) {
+    try {
+      return inst.base.networkHas(cost) === true;
+    } catch (err) {
+      void err;
+    }
+    return false;
+  }
+  function aiTakeItems(inst, cost) {
+    try {
+      return inst.base.networkTake(cost) === true;
+    } catch (err) {
+      void err;
+    }
+    return false;
+  }
+  function aiAddItems(inst, items) {
+    try {
+      const left = inst.base.networkAdd(items);
+      return left && typeof left === 'object' ? left : {};
+    } catch (err) {
+      void err;
+    }
+    return null;
+  }
+  function aiCanTake(leaderId, cost) {
+    if (!cost || Object.keys(cost).length === 0) return { ok: true };
+    const inst = aiInstanceFor(leaderId);
+    if (!inst) return { ok: false, reason: 'ai_instance_unavailable' };
+    if (aiHasItems(inst, cost)) return { ok: true };
+    const inv = aiInventoryOf(inst);
+    if (!inv) return { ok: false, reason: 'ai_instance_unavailable' };
+    for (const id of Object.keys(cost)) {
+      if ((inv[id] || 0) < cost[id]) return { ok: false, reason: 'missing_items', missing: id, need: cost[id], have: inv[id] || 0 };
+    }
+    return { ok: false, reason: 'missing_items' };
+  }
+  function aiPay(leaderId, cost) {
+    const check = aiCanTake(leaderId, cost);
+    if (!check.ok) return check;
+    if (!cost || Object.keys(cost).length === 0) return { ok: true };
+    const inst = aiInstanceFor(leaderId);
+    if (!inst) return { ok: false, reason: 'ai_instance_unavailable' };
+    if (!aiTakeItems(inst, cost)) return { ok: false, reason: 'ai_instance_take_failed' };
+    return { ok: true };
+  }
   function getResources(leaderId) {
     const l = requireLeader(leaderId);
+    if (l.ai) {
+      const inst = aiInstanceFor(l.id);
+      if (!inst) return {};
+      const inv = aiInventoryOf(inst);
+      return inv ? clone(inv) : {};
+    }
     const boxes = r1Containers(leaderId);
     if (boxes.length > 0) {
       const out = {};
@@ -1189,6 +1317,10 @@
     requireStarted();
     const l = requireLeader(actor(leaderId));
     const list = dss && dss.item ? dss.item.demand(items) : clone(items || {});
+    if (l.ai) {
+      // AI 资源只能由真实实例的基地产出/市场交易/真实扣加产生；世界层不得凭空注入。
+      return { ok: false, reason: 'ai_resources_from_instance_only', overflow: clone(list) };
+    }
     const overflow = {};
     const boxes = r1Containers(l.id);
     if (boxes.length > 0 && dss && dss.item) {
@@ -1210,6 +1342,7 @@
   };
   function canPay(leaderId, cost) {
     const l = requireLeader(leaderId);
+    if (l.ai) return aiCanTake(l.id, cost);
     if (!cost) return { ok: true };
     if (useR1(leaderId)) {
       const boxes = r1Containers(leaderId);
@@ -1227,6 +1360,7 @@
   }
   function payCost(leaderId, cost) {
     const l = requireLeader(leaderId);
+    if (l.ai) return aiPay(l.id, cost);
     const check = canPay(leaderId, cost);
     if (!check.ok) return check;
     if (useR1(leaderId)) {
@@ -1724,6 +1858,15 @@
   function commStationCount(id) {
     const l = getLeader(id);
     if (!l) return 0;
+    if (l.ai) {
+      const inst = aiInstanceFor(l.id);
+      if (!inst) return 0;
+      const all = aiRealBuildings(inst, ['comm_station']);
+      if (!all) return 0;
+      let n = 0;
+      for (const b of all) if (b.built) n += 1;
+      return n;
+    }
     return (l.commStations || 0) + countR1Built(id, 'comm_station');
   }
   function hasCommStation(id) {
@@ -1738,6 +1881,7 @@
   W.grantCommStation = function (leaderId) {
     requireStarted();
     const l = requireLeader(actor(leaderId));
+    if (l.ai) return { ok: false, reason: 'ai_comm_station_from_instance_only' };
     l.commStations = (l.commStations || 0) + 1;
     fire('r2_world_comm_station', { leaderId: l.id, count: commStationCount(l.id) });
     return { ok: true, count: commStationCount(l.id) };
@@ -1769,8 +1913,14 @@
   function applyTechDerived(l) {
     const def = LEADER_DEF[l.id];
     const nodes = Object.keys(l.tech.nodes).filter(function (k) { return l.tech.nodes[k] === true; });
-    if (nodes.includes(def.uniqueTech.id) && !l.tech.unique.includes(def.uniqueTech.id)) l.tech.unique.push(def.uniqueTech.id);
-    if (nodes.includes(def.finalTech.id)) l.tech.final = true;
+    const uniqueIds = [def.uniqueTech.id, def.uniqueTech.legacyId].filter(Boolean);
+    for (const id of uniqueIds) {
+      if (nodes.includes(id) && !l.tech.unique.includes(id)) l.tech.unique.push(id);
+    }
+    const finalIds = [def.finalTech.id, def.finalTech.legacyId].filter(Boolean);
+    for (const id of finalIds) {
+      if (nodes.includes(id)) l.tech.final = true;
+    }
     applyProjectFlags(l, nodes);
   }
   function techNodeIds(l) {
@@ -1844,6 +1994,7 @@
     }
     requireStarted();
     const l = requireLeader(actor(leaderId));
+    if (l.ai) return { ok: false, reason: 'ai_tech_from_instance_only' };
     return syncTechInternal(l, info);
   };
   W.techOf = function (leaderId) {
@@ -1920,10 +2071,19 @@
     }
     if (typeof T.getNodes === 'function') {
       const got = safeCall(function () { return T.getNodes(); });
-      if (Array.isArray(got)) nodes.push.apply(nodes, got);
+      if (Array.isArray(got)) {
+        for (const item of got) {
+          if (typeof item === 'string') nodes.push(item);
+          else if (item && typeof item === 'object' && item.unlocked === true && typeof item.id === 'string') nodes.push(item.id);
+        }
+      }
       else if (got && typeof got === 'object') {
         for (const k of Object.keys(got)) if (got[k]) nodes.push(k);
       }
+    }
+    if (typeof T.getCompletedNodes === 'function') {
+      const completed = safeCall(function () { return T.getCompletedNodes(); });
+      if (Array.isArray(completed)) nodes.push.apply(nodes, completed);
     }
     let techState = null;
     if (typeof T.getState === 'function') {
@@ -1968,7 +2128,15 @@
           }
         }
       }
-      for (const id of [def.uniqueTech.id, def.finalTech.id]) {
+      for (const n of ['industry', 'exploration']) {
+        if (l.projects[n] || typeof T.isProjectUnlocked !== 'function') continue;
+        const projectId = n === 'industry' ? 'ring_megastructure' : 'human_database_repair';
+        if (safeCall(function () { return T.isProjectUnlocked(projectId); }) === true) {
+          l.projects[n] = true;
+          changed = true;
+        }
+      }
+      for (const id of [def.uniqueTech.id, def.finalTech.id, def.uniqueTech.legacyId, def.finalTech.legacyId].filter(Boolean)) {
         if (safeCall(function () { return T.isUnlocked(id); }) === true) {
           if (!l.tech.nodes[id]) {
             l.tech.nodes[id] = true;
@@ -2049,7 +2217,7 @@
     const def = LEADER_DEF[l.id];
     if (l.tech.nodes[nodeId]) return true;
     if (l.tech.unique.includes(nodeId)) return true;
-    if (l.tech.final && (def.uniqueTech.id === nodeId || def.finalTech.id === nodeId)) return true;
+    if (l.tech.final && (def.uniqueTech.id === nodeId || def.finalTech.id === nodeId || def.uniqueTech.legacyId === nodeId || def.finalTech.legacyId === nodeId)) return true;
     const b = borrowedTech(l.id);
     for (const x of b) if (x.nodeId === nodeId) return true;
     return false;
@@ -2297,8 +2465,61 @@
   };
   /**
    * 市场买卖唯一实现：side='buy' 用能量块买 itemId，side='sell' 卖 itemId 换能量块。
-   * 玩家有 R1 核心容器时扣/加真实物品；AI（或没有容器时）用 leader.res。需通讯站。
+   * 玩家有 R1 核心容器时扣/加真实物品（world-only 测试走 leader.res）；AI 只走真实 R2.ai 实例 network 库存。需通讯站。
    */
+  /**
+   * AI 市场交易：只读写真实实例库存（networkInventory/Add/Take）；容量不足或能量不足即失败，
+   * 绝不回滚到抽象资源。先检查能量块，再尝试入仓；入仓不足则把已入部分退回并失败。
+   */
+  function aiMarketTrade(l, itemId, qty, side, price) {
+    const inst = aiInstanceFor(l.id);
+    if (!inst) return { ok: false, reason: 'ai_instance_unavailable' };
+    const energy = 'energy_block';
+    const inv = aiInventoryOf(inst);
+    if (!inv) return { ok: false, reason: 'ai_instance_unavailable' };
+    if (side === 'buy') {
+      const cost = Math.ceil(price * qty);
+      if ((inv[energy] || 0) < cost) return { ok: false, reason: 'missing_items', missing: energy, need: cost, have: inv[energy] || 0 };
+      const overflow = aiAddItems(inst, { [itemId]: qty });
+      if (!overflow) return { ok: false, reason: 'ai_instance_unavailable' };
+      const short = overflow && overflow[itemId] ? overflow[itemId] : 0;
+      if (short > 0) {
+        const added = qty - short;
+        if (added > 0) aiTakeItems(inst, { [itemId]: added });
+        return { ok: false, reason: 'no_room' };
+      }
+      if (!aiTakeItems(inst, { [energy]: cost })) {
+        aiTakeItems(inst, { [itemId]: qty });
+        return { ok: false, reason: 'missing_items', missing: energy, need: cost, have: (aiInventoryOf(inst)[energy] || 0) };
+      }
+      addPressure(itemId, qty / cfg.marketLiquidity);
+      recordTrade(l.id, 'buy', itemId, qty, price);
+      fire('r2_world_market', { leaderId: l.id, side: 'buy', itemId, qty, price, newPrice: priceOf(itemId), ai: true });
+      return { ok: true, side: 'buy', itemId, qty, paid: cost, price, newPrice: priceOf(itemId), ai: true };
+    }
+    if (side === 'sell') {
+      const revenue = Math.max(1, Math.floor(price * qty));
+      if ((inv[itemId] || 0) < qty) return { ok: false, reason: 'missing_items', missing: itemId, need: qty, have: inv[itemId] || 0 };
+      if (!aiTakeItems(inst, { [itemId]: qty })) return { ok: false, reason: 'ai_instance_take_failed' };
+      const overflow = aiAddItems(inst, { [energy]: revenue });
+      if (!overflow) {
+        aiAddItems(inst, { [itemId]: qty });
+        return { ok: false, reason: 'ai_instance_unavailable' };
+      }
+      const short = overflow && overflow[energy] ? overflow[energy] : 0;
+      if (short > 0) {
+        const added = revenue - short;
+        if (added > 0) aiTakeItems(inst, { [energy]: added });
+        aiAddItems(inst, { [itemId]: qty });
+        return { ok: false, reason: 'no_room' };
+      }
+      addPressure(itemId, -qty / cfg.marketLiquidity);
+      recordTrade(l.id, 'sell', itemId, qty, price);
+      fire('r2_world_market', { leaderId: l.id, side: 'sell', itemId, qty, price, newPrice: priceOf(itemId), ai: true });
+      return { ok: true, side: 'sell', itemId, qty, gained: revenue, price, newPrice: priceOf(itemId), ai: true };
+    }
+    return { ok: false, reason: 'bad_side' };
+  }
   function marketTrade(leaderId, itemId, qty, side) {
     if (!S.started) return { ok: false, reason: 'not_started' };
     const l = requireLeader(leaderId);
@@ -2308,6 +2529,7 @@
     if (!hasCommStation(l.id)) return { ok: false, reason: 'no_comm_station' };
     const price = priceOf(itemId);
     const energy = 'energy_block';
+    if (l.ai) return aiMarketTrade(l, itemId, qty, side, price);
     const onR1 = useR1(l.id);
     if (side === 'buy') {
       const cost = Math.ceil(price * qty);
@@ -2437,6 +2659,7 @@
     requireStarted();
     const id = actor(leaderId);
     const l = requireLeader(id);
+    if (l.ai) return { ok: false, reason: 'ai_terminal_from_instance_only' };
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
     if (S.winner) return { ok: false, reason: 'game_over' };
     if (S.terminals[id]) return { ok: false, reason: 'terminal_exists' };
@@ -2471,9 +2694,8 @@
       }
       return { ok: true, terminalId: t.id, readyDay: t.readyDay, r1: true, addr: clone(addr), task: placed.task || null };
     }
-    // 2) 抽象建造分支（AI 或无 R1 建筑定义的降级）
-    const costCard = id === S.playerId ? cfg.terminalCost : cfg.aiTerminalCost;
-    const paid = payCost(id, costCard);
+    // 2) 玩家 world-only/降级分支（AI 已在上方被拒绝，不进入）
+    const paid = payCost(id, cfg.terminalCost);
     if (!paid.ok) return paid;
     const readyDay = today() + cfg.terminalBuildDays;
     const t = ensureTerminalRecord(id, col.id, { built: false, readyDay, buildingAddr: null });
@@ -2523,6 +2745,14 @@
     const o = opts || {};
     const owner = t.owner;
     if (S.terminals[owner] !== t) return { ok: false, reason: 'not_current' };
+    const ownerLeader = getLeader(owner);
+    const isAI = !!(ownerLeader && ownerLeader.ai);
+    // AI 终端必须真实移除实例内对应 database_terminal 建筑；失败则不产生任何世界层后果。
+    if (isAI && o.removeBuilding !== false) {
+      if (!t.buildingAddr) return { ok: false, reason: 'ai_terminal_address_missing' };
+      const removed = aiRemoveRealBuilding(owner, t.buildingAddr);
+      if (!removed.ok) return { ok: false, reason: removed.reason || 'ai_terminal_remove_failed' };
+    }
     delete S.terminals[owner];
     const colony = S.colonies[t.colonyId];
     const dropped = [];
@@ -2540,7 +2770,7 @@
     if (owner === S.playerId) fire('r2_world_alert', { leaderId: owner, kind: 'terminal_lost', colonyId: t.colonyId, droppedCores: dropped.slice() });
     // 实体建筑（R1）一并拆掉；先删记录，避免 unbuild 钩子重复掉落
     const addr = t.buildingAddr;
-    if (o.removeBuilding !== false && addr && dss.build && typeof dss.build.remove === 'function') {
+    if (!isAI && o.removeBuilding !== false && addr && dss.build && typeof dss.build.remove === 'function') {
       try {
         dss.build.remove(addr, { destroyOverflow: true });
       } catch (err) {
@@ -2563,10 +2793,9 @@
   // ===== 工业胜利项目 =====
   function industryRate(l) {
     let rate = 1;
-    const def = LEADER_DEF[l.id];
-    if (l.tech.final && (def.finalTech.id === 'gpt_generative_line' || def.finalTech.id === 'qwen_matrix')) rate += 0.25;
+    if (l.tech.final && (l.id === 'gpt' || l.id === 'qwen')) rate += 0.25;
     for (const b of borrowedTech(l.id)) {
-      if (b.nodeId === 'gpt_generative_line' || b.nodeId === 'qwen_matrix') {
+      if (b.kind === 'final' && (b.from === 'gpt' || b.from === 'qwen')) {
         rate += 0.25;
         break;
       }
@@ -2721,9 +2950,8 @@
     if (l.tech.final) out.push(LEADER_DEF[l.id].finalTech);
     for (const b of borrowedTech(l.id)) {
       if (b.kind !== 'final') continue;
-      for (const d of DATA.leaders) {
-        if (d.finalTech.id === b.nodeId) out.push(d.finalTech);
-      }
+      const def = LEADER_DEF[b.from];
+      if (def) out.push(def.finalTech);
     }
     return out;
   }
@@ -2752,7 +2980,9 @@
       d += countR1Built(l.id, 'basic_turret') * 12 + countR1Built(l.id, 'barrier_tower') * 8;
       d += colony.defenseBonus || 0;
     } else {
-      d = 10 + Math.max(0, l.tech.tier - 1) * 6 + (colony.hasCore ? 6 : 0) + (colony.defenseBonus || 0);
+      d = 8 + Math.max(0, l.tech.tier - 1) * 4 + (colony.defenseBonus || 0);
+      const tw = colony.realTowers;
+      if (tw) d += (tw.basic_turret || 0) * 12 + (tw.barrier_tower || 0) * 8;
     }
     if (l.ship.active && !l.ship.jumping && l.ship.system === colony.systemId) d += l.ship.defense;
     return Math.round(d * finalMultiplier(l, 'defenseFactor'));
@@ -2775,17 +3005,27 @@
     return { ok: true, defense: colonyDefenseInternal(col), defenseBonus: col.defenseBonus };
   };
 
-  function destroyShipInternal(leaderId, systemId) {
+  function destroyShipInternal(leaderId, systemId, opts) {
     const l = getLeader(leaderId);
     if (!l) return { ok: false, reason: 'no_leader' };
+    const o = opts || {};
     const ship = l.ship;
     const sysId = systemId || ship.system;
     const dropped = dropShipCores(l, sysId);
+    // 真实实例舰船同一套流程损失：世界舰被毁时从 R2.tech 船坞记录移除对应 sourceShipId（只调动一次）。
+    if (l.ai && !o.skipAiRemove && ship.sourceShipId) {
+      if (!Array.isArray(ship.retiredShipIds)) ship.retiredShipIds = [];
+      if (!ship.retiredShipIds.includes(ship.sourceShipId)) {
+        aiRemoveShip(l.id, ship.sourceShipId);
+        ship.retiredShipIds.push(ship.sourceShipId);
+      }
+    }
+    if (l.ai) ship.sourceShipId = null;
     ship.cargo = {};
     ship.active = false;
     ship.destroyed = true;
     ship.jumping = null;
-    ship.rebuildDay = l.id === S.playerId ? null : today() + cfg.aiRebuildDays;
+    ship.rebuildDay = null; // AI 重建舰船由真实船坞+船体/模块流程完成；世界层不设重建倒计时
     fire('r2_world_ship_lost', { leaderId: l.id, systemId: sysId, droppedCores: dropped.slice(), day: today() });
     if (l.id === S.playerId) fire('r2_world_alert', { leaderId: l.id, kind: 'ship_lost', systemId: sysId, droppedCores: dropped.slice() });
     return { ok: true, droppedCores: dropped };
@@ -2800,7 +3040,10 @@
     const owner = col.owner;
     if (!owner) return { ok: false, reason: 'no_owner' };
     const t = S.terminals[owner];
-    if (t && t.colonyId === col.id) destroyTerminalRecord(t, { by: byLeaderId || null, reason: 'core_lost' });
+    const ownerLeader = getLeader(owner);
+    if (t && t.colonyId === col.id) {
+      destroyTerminalRecord(t, { by: byLeaderId || null, reason: 'core_lost', removeBuilding: !(ownerLeader && ownerLeader.ai) });
+    }
     const l = getLeader(owner);
     col.owner = null;
     col.hasCore = false;
@@ -2822,6 +3065,16 @@
     if (!col) return { ok: false, reason: 'no_colony' };
     if (!col.owner) return { ok: false, reason: 'no_owner' };
     if (!col.hasCore) return { ok: false, reason: 'no_core' };
+    const ownerLeader = getLeader(col.owner);
+    if (ownerLeader && ownerLeader.ai) {
+      if (!col.aiCoreBlock) return { ok: false, reason: 'ai_real_core_not_found' };
+      const real = aiDestroyRealCore(ownerLeader, col);
+      if (!real.ok) return real;
+      ownerLeader.realCoreCount = Math.max(0, (typeof ownerLeader.realCoreCount === 'number' ? ownerLeader.realCoreCount : 1) - 1);
+      col.aiCoreBlock = null;
+      const rr = abandonColony(col, byLeaderId || null, 'core_destroyed');
+      return { ok: true, previousOwner: rr.previousOwner, realBlock: real.block };
+    }
     const r = abandonColony(col, byLeaderId || null, 'core_destroyed');
     if (col.owner === null && r.previousOwner === S.playerId) fire('r2_world_alert', { leaderId: S.playerId, kind: 'core_lost', colonyId: col.id });
     return r;
@@ -2830,10 +3083,18 @@
   function eliminateLeader(leaderId, byLeaderId) {
     const l = getLeader(leaderId);
     if (!l || l.eliminated) return { ok: false, reason: 'already_eliminated' };
+    if (l.ai) {
+      const AI = root.R2 && root.R2.ai;
+      if (!AI || typeof AI.destroy !== 'function') {
+        throw new Error('[R2.world] 缺少 R2.ai.destroy，无法停止被淘汰 AI 的真实实例：' + l.id);
+      }
+      // 淘汰立即销毁 iframe/实例/实例存档前缀；之后 advanceTo 永久跳过该 AI。
+      AI.destroy(l.id);
+    }
     l.eliminated = true;
     if (l.id === S.playerId) S.playerDefeated = true;
     const t = S.terminals[l.id];
-    if (t) destroyTerminalRecord(t, { by: byLeaderId || null, reason: 'eliminated' });
+    if (t) destroyTerminalRecord(t, { by: byLeaderId || null, reason: 'eliminated', removeBuilding: !l.ai });
     for (const cid of l.colonies.slice()) {
       const col = S.colonies[cid];
       if (!col) continue;
@@ -2898,11 +3159,18 @@
       const t = S.terminals[target];
       if (t && t.colonyId === col.id) {
         const r = destroyTerminalRecord(t, { by: a.id, reason: 'attacked' });
+        if (!r || !r.ok) return { ok: false, reason: r && r.reason ? r.reason : 'terminal_remove_failed' };
         outcome = 'terminal_destroyed';
         destroyed = 'terminal';
         coreDropped = (r.dropped || []).slice();
       } else if (col.hasCore) {
-        abandonColony(col, a.id, 'core_destroyed');
+        const ownerLeader = getLeader(col.owner);
+        if (ownerLeader && ownerLeader.ai) {
+          const rr = W.destroyCore(col.id, a.id);
+          if (!rr || !rr.ok) return { ok: false, reason: rr && rr.reason ? rr.reason : 'ai_core_remove_failed' };
+        } else {
+          abandonColony(col, a.id, 'core_destroyed');
+        }
         outcome = 'core_destroyed';
         destroyed = 'core';
       } else {
@@ -3053,122 +3321,11 @@
   function aiColonyCap(l) {
     return cfg.aiColonyCapBase + l.tech.tier;
   }
-  function aiIncome(l) {
-    const res = l.res;
-    const c = l.colonies.length;
-    const t = l.tech.tier;
-    const cc = coreCount(l.id);
-    function add(k, v) {
-      res[k] = (res[k] || 0) + v;
-    }
-    add('metal', 1 + c * 1.4 + t * 0.2 + (cc > 1 ? cc * 0.2 : 0));
-    add('ore', 0.8 + c * 0.8);
-    add('rare_ore', 0.1 + c * 0.15);
-    add('rare_metal', 0.05 + c * 0.12 + t * 0.02);
-    add('energy_block', 0.25 + c * 0.28 + t * 0.03 + (cc > 1 ? cc * 0.1 : 0));
-    add('structure', 0.08 + c * 0.1 + Math.max(0, t - 1) * 0.03);
-    add('electronics', 0.03 + c * 0.06 + Math.max(0, t - 1) * 0.02);
-  }
-  function aiOnTierUp(l) {
-    const def = LEADER_DEF[l.id];
-    if (l.tech.tier >= 3) {
-      if (!l.tech.unique.includes(def.uniqueTech.id)) l.tech.unique.push(def.uniqueTech.id);
-      l.tech.nodes[def.uniqueTech.id] = true;
-    }
-    if (l.tech.tier >= 5) {
-      l.projects.industry = true;
-      l.projects.exploration = true;
-    }
-    fire('r2_world_tech', { leaderId: l.id, tier: l.tech.tier, final: l.tech.final, projects: clone(l.projects), nodes: techNodeIds(l), by: 'ai' });
-  }
-  function aiResearchTick(l) {
-    const rate = cfg.aiResearchBase + l.tech.tier * cfg.aiResearchPerTier + l.colonies.length * cfg.aiResearchPerColony;
-    l.tech.points += rate;
-    if (l.tech.tier < 5) {
-      const need = cfg.aiResearchNeed[l.tech.tier] || 35;
-      if (l.tech.points >= need) {
-        l.tech.tier += 1;
-        l.tech.points = 0;
-        aiOnTierUp(l);
-      }
-    } else if (!l.tech.final) {
-      l.tech.finalPoints += rate;
-      if (l.tech.finalPoints >= cfg.aiFinalTechNeed) {
-        l.tech.final = true;
-        l.tech.finalPoints = 0;
-        const fid = LEADER_DEF[l.id].finalTech.id;
-        l.tech.nodes[fid] = true;
-        fire('r2_world_tech', { leaderId: l.id, tier: l.tech.tier, final: true, projects: clone(l.projects), nodes: techNodeIds(l), by: 'ai_final' });
-      }
-    }
-  }
-  function aiUpgradeShipStats(l) {
-    const ship = l.ship;
-    const t = l.tech.tier;
-    ship.cargoCap = Math.max(ship.cargoCap, cfg.shipCargoCap + (t >= 4 ? 2 : 0));
-    ship.fuelCap = Math.max(ship.fuelCap, cfg.shipFuelCap + (t >= 3 ? 2 : 0) + (t >= 5 ? 2 : 0));
-    ship.attack = Math.max(ship.attack, cfg.shipAttackBase + (t - 1) * cfg.shipAttackPerTier + (t >= 4 ? 6 : 0));
-    ship.defense = Math.max(ship.defense, cfg.shipDefenseBase + (t - 1) * cfg.shipDefensePerTier + (t >= 4 ? 4 : 0));
-  }
-  function aiBuildTick(l) {
-    const res = l.res;
-    // 通讯站（T3 起自动建 1 座）
-    if (l.tech.tier >= 3 && (l.commStations || 0) < 1) {
-      const paid = payCost(l.id, clone(cfg.aiCommStationCost));
-      if (paid.ok) {
-        l.commStations = 1;
-        fire('r2_world_comm_station', { leaderId: l.id, count: 1 });
-      }
-    }
-    // 舰船：T2 建造；被毁后按 aiRebuildDays 重建
-    if (l.tech.tier >= 2) {
-      if (l.ship.destroyed && l.ship.rebuildDay !== null && today() >= l.ship.rebuildDay) {
-        const paid = payCost(l.id, clone(cfg.aiShipCost));
-        if (paid.ok) {
-          l.ship.destroyed = false;
-          enableShip(l.id, { fuel: 0 });
-        } else {
-          l.ship.rebuildDay = today() + 3;
-        }
-      } else if (!l.ship.active && !l.ship.destroyed) {
-        const paid = payCost(l.id, clone(cfg.aiShipCost));
-        if (paid.ok) {
-          enableShip(l.id, { fuel: 0 });
-          l.ship.destroyed = false;
-        }
-      }
-      if (l.ship.active) aiUpgradeShipStats(l);
-    }
-    // 殖民地上的核心（上限 = 科技层，最多 5）
-    const cap = Math.max(1, Math.min(cfg.aiCoreCapMax, l.tech.tier));
-    if (coreCount(l.id) < cap) {
-      for (const cid of l.colonies) {
-        const c = S.colonies[cid];
-        if (!c || c.hasCore) continue;
-        const paid = payCost(l.id, clone(cfg.aiCoreCost));
-        if (!paid.ok) break;
-        c.hasCore = true;
-        fire('r2_world_colony_core', { leaderId: l.id, colonyId: c.id, systemId: c.systemId, hasCore: true, day: today() });
-        if (coreCount(l.id) >= cap) break;
-      }
-    }
-    // 数据库修复终端（每领袖最多 1 座；建在有核心的殖民地）
-    if (!S.terminals[l.id] && l.tech.tier >= 5) {
-      let home = S.colonies[l.homeColony];
-      if (!home || home.owner !== l.id || !home.hasCore) home = coreColonies(l.id)[0] || null;
-      if (home) {
-        const paid = payCost(l.id, clone(cfg.aiTerminalCost));
-        if (paid.ok) {
-          const t = ensureTerminalRecord(l.id, home.id, { built: false, readyDay: today() + cfg.terminalBuildDays, buildingAddr: null });
-          if (t) fire('r2_world_terminal_started', { leaderId: l.id, terminalId: t.id, colonyId: home.id, systemId: home.systemId, readyDay: t.readyDay, r1: false });
-        }
-      }
-    }
-    // 工业项目（T5 解锁后自动开工）
-    if (l.tech.tier >= 5 && l.projects.industry && !l.industry.active && l.industry.doneDay === null) {
-      W.startIndustryProject(l.id);
-    }
-    // 已殖民星系的传感器扫描（揭示信号）
+  /**
+   * 地图行动：已殖民星系的传感器扫描（揭示信号）。AI 的基地/研究/造船/终端/通讯站/核心建造全部由
+   * 真实实例内的 base/tech + r2-brain 完成，世界层不代造、不产生资源。
+   */
+  function aiScanColonySystems(l) {
     for (const cid of l.colonies) {
       const c = S.colonies[cid];
       if (!c) continue;
@@ -3177,17 +3334,12 @@
       }
     }
   }
-  function aiRefuel(l) {
-    const ship = l.ship;
-    if (!ship.active) return;
-    if (ship.fuel >= ship.fuelCap) return;
-    const want = ship.fuelCap - ship.fuel;
-    const have = Math.floor(l.res.energy_block || 0);
-    const add = Math.min(want, have);
-    if (add > 0) {
-      l.res.energy_block = (l.res.energy_block || 0) - add;
-      ship.fuel += add;
-    }
+  /** AI 跃迁前按需加注燃料：只从真实实例库存扣能量块（W.refuel→payCost→networkTake），无库存则不加。 */
+  function aiEnsureFuel(l, need) {
+    if (!l.ship.active) return false;
+    if (l.ship.fuel >= need) return true;
+    const r = W.refuel(l.id, need - l.ship.fuel);
+    return !!(r && r.ok) && l.ship.fuel >= need;
   }
   function aiPickupCores(l) {
     if (!l.ship.active || l.ship.jumping) return 0;
@@ -3236,9 +3388,6 @@
         const existing = S.colonies[poi.colonyId];
         if (existing && existing.owner) continue;
       }
-      if ((l.res.metal || 0) < cfg.aiColonyCost.metal || (l.res.energy_block || 0) < cfg.aiColonyCost.energy_block) break;
-      const paid = payCost(l.id, clone(cfg.aiColonyCost));
-      if (!paid.ok) break;
       const r = foundColony(l, poi, {});
       if (r.ok) n += 1;
     }
@@ -3390,7 +3539,7 @@
     const next = path[1];
     let r = W.jump(l.id, next);
     if (!r.ok && r.reason === 'no_fuel') {
-      aiRefuel(l);
+      aiEnsureFuel(l, r.need || 0);
       r = W.jump(l.id, next);
     }
     return !!r.ok;
@@ -3444,19 +3593,19 @@
       aiTryJump(l, dest);
     }
   }
-  function aiShipDestroyedTick(l) {
-    if (l.ship.destroyed && l.ship.rebuildDay !== null && today() >= l.ship.rebuildDay) {
-      // 重建在 aiBuildTick 处理
-    }
-  }
+  /** AI 世界层战略器只做地图行动；资源/科技/舰船/终端/基地由真实 iframe 实例的 brain 推动。 */
   function aiDayTick(l) {
     if (!l || l.eliminated) return;
-    aiIncome(l);
-    aiResearchTick(l);
-    aiBuildTick(l);
-    aiRefuel(l);
+    if (!aiInstanceFor(l.id)) return;
+    aiScanColonySystems(l);
+    aiTryStartIndustryProject(l);
     aiShipIdle(l);
-    aiShipDestroyedTick(l);
+  }
+  /** 工业胜利项目是世界层项目：只由真实 tech 解锁 + 真实实例库存支付后发起（不造资源、不跳过成本）。 */
+  function aiTryStartIndustryProject(l) {
+    if (l.industry.active || l.industry.doneDay !== null) return;
+    if (!l.projects.industry) return;
+    W.startIndustryProject(l.id);
   }
   /** AI 每月外交评估：主动结盟/宣战/求和（需已见面/通讯站；对玩家发提案）。 */
   function aiDiplomacyTick(l) {
@@ -3488,19 +3637,493 @@
       }
     }
   }
-  /** AI 每月市场交易：卖多余物资、买工业/终端所需。 */
-  function aiTradeTick(l) {
-    if (!l || l.eliminated || !hasCommStation(l.id)) return;
-    const res = l.res;
-    if ((res.energy_block || 0) > 60) {
-      if ((res.rare_metal || 0) < 15) marketTrade(l.id, 'rare_metal', 2, 'buy');
-      if ((res.structure || 0) < 15) marketTrade(l.id, 'structure', 2, 'buy');
-      if ((res.electronics || 0) < 15) marketTrade(l.id, 'electronics', 1, 'buy');
+  function aiBrainStatusOf(inst) {
+    const brain = inst && inst.win && inst.win.R2 && inst.win.R2.aiBrain;
+    if (!brain || typeof brain.status !== 'function') return null;
+    try {
+      const st = brain.status();
+      return st && typeof st === 'object' ? st : null;
+    } catch (err) {
+      return null;
     }
-    if ((res.metal || 0) > 220) marketTrade(l.id, 'metal', 10, 'sell');
-    if ((res.ore || 0) > 120) marketTrade(l.id, 'ore', 10, 'sell');
-    if ((res.structure || 0) > 60) marketTrade(l.id, 'structure', 5, 'sell');
-    if ((res.electronics || 0) > 50) marketTrade(l.id, 'electronics', 3, 'sell');
+  }
+  function aiIntegrationError(leaderId, code, detail) {
+    if (dss && typeof dss.warnOnce === 'function') {
+      dss.warnOnce('r2world:ai_integration:' + leaderId + ':' + code, '[R2.world] AI 集成异常：' + leaderId + ' ' + code + (detail ? ' ' + detail : ''));
+    }
+    fire('r2_world_ai_error', { leaderId, code, detail: detail || null, day: today() });
+  }
+  /** 供 UI/brain 查询真实 brain 状态（不代替真实库存）。 */
+  W.aiStatus = function (leaderId) {
+    requireStarted();
+    const id = actor(leaderId);
+    const l = requireLeader(id);
+    if (!l.ai) return null;
+    const inst = aiInstanceFor(id);
+    if (!inst) return null;
+    const st = aiBrainStatusOf(inst);
+    return st ? clone(st) : null;
+  };
+  /**
+   * AI 市场战略器：世界层是 AI 唯一市场执行者。必须读取真实 brain status().needs 目标库存，
+   * 以 waiting_market blockers 的 items 为优先；只使用真实 comm_station/真实网络库存/真实容量，
+   * 买卖全部走真实市场价与真实 inventory 扣加，不买非市场物，不超目标囤货，不猜料。
+   */
+  function aiTradeTick(l) {
+    if (!l || l.eliminated) return;
+    if (!hasCommStation(l.id)) return; // 直接扫描真实 comm_station
+    const inst = aiInstanceFor(l.id);
+    if (!inst) {
+      aiIntegrationError(l.id, 'no_instance', 'market');
+      return;
+    }
+    const status = aiBrainStatusOf(inst);
+    if (!status || !status.needs || typeof status.needs !== 'object' || Array.isArray(status.needs)) {
+      aiIntegrationError(l.id, 'no_brain_needs', 'R2.aiBrain.status().needs 缺失，市场策略器拒绝猜料交易');
+      return;
+    }
+    const needs = status.needs;
+    const blockers = Array.isArray(status.blockers) ? status.blockers : [];
+    const priority = [];
+    const blockerNeeds = {};
+    for (const b of blockers) {
+      if (!b || b.code !== 'waiting_market' || !b.items || typeof b.items !== 'object') continue;
+      for (const itemId of Object.keys(b.items)) {
+        const qty = Number(b.items[itemId]);
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+        if (!priority.includes(itemId)) priority.push(itemId);
+        blockerNeeds[itemId] = (blockerNeeds[itemId] || 0) + qty;
+      }
+    }
+    // 1) 超过 needs 目标的库存（真实网络库存）按真实市场价卖出，单周期受限额约束。
+    let inv = getResources(l.id);
+    for (const itemId of MARKET_IDS) {
+      const have = inv[itemId] || 0;
+      if (have <= 0) continue;
+      const targetRaw = Number(needs[itemId]);
+      if (!Number.isFinite(targetRaw)) continue;
+      const surplus = have - Math.max(0, targetRaw);
+      if (surplus <= 0) continue;
+      const qty = Math.min(surplus, cfg.aiMarketSellLimit);
+      if (qty > 0) {
+        const r = marketTrade(l.id, itemId, qty, 'sell');
+        if (r.ok) inv = getResources(l.id);
+      }
+    }
+    // 2) 真实能量低于保留线时，卖出 needs 未列出物资到安全库存以上（仍只用真实库存）。
+    inv = getResources(l.id);
+    if ((inv.energy_block || 0) < cfg.aiMarketEnergyReserve) {
+      for (const itemId of MARKET_IDS) {
+        if (needs[itemId] !== undefined) continue;
+        const have = inv[itemId] || 0;
+        const qty = Math.min(have - cfg.aiMarketSellReserve, cfg.aiMarketSellLimit);
+        if (qty > 0) {
+          const r = marketTrade(l.id, itemId, qty, 'sell');
+          if (r.ok) inv = getResources(l.id);
+          if ((inv.energy_block || 0) >= cfg.aiMarketEnergyReserve) break;
+        }
+      }
+    }
+    // 3) 按 needs 目标补缺：waiting_market blockers 的 items 优先；needs 未列出的等待物资用 blockers 数量补缺。
+    const items = [];
+    for (const itemId of Object.keys(needs)) {
+      if (MARKET_GOODS[itemId]) items.push(itemId);
+    }
+    for (const itemId of priority) {
+      if (!items.includes(itemId) && MARKET_GOODS[itemId]) items.push(itemId);
+    }
+    items.sort(function (a, b) {
+      const pa = priority.includes(a) ? 0 : 1;
+      const pb = priority.includes(b) ? 0 : 1;
+      return pa - pb;
+    });
+    for (const itemId of items) {
+      if (itemId === 'energy_block') continue; // 能量块是货币，不可交易
+      const have = inv[itemId] || 0;
+      const targetRaw = Number(needs[itemId]);
+      const target = Number.isFinite(targetRaw) ? Math.max(0, targetRaw) : have + (blockerNeeds[itemId] || 0);
+      const missing = Math.max(0, Math.ceil(target - have));
+      if (missing <= 0) continue;
+      let qty = Math.min(missing, cfg.aiMarketBuyLimit);
+      const price = priceOf(itemId);
+      if (price === null) continue;
+      while (qty > 0) {
+        const cost = Math.ceil(price * qty);
+        if ((inv.energy_block || 0) - cost >= cfg.aiMarketEnergyReserve) break;
+        qty -= 1;
+      }
+      if (qty <= 0) continue;
+      const r = marketTrade(l.id, itemId, qty, 'buy');
+      if (r.ok) inv = getResources(l.id);
+      if (!r.ok && r.reason === 'ai_instance_unavailable') {
+        aiIntegrationError(l.id, 'market_instance_unavailable', itemId);
+        break;
+      }
+    }
+  }
+
+  // ===== R2.ai 真实实例同步：资源/科技/舰船/终端/核心/防御塔（世界层只读真实状态，不代造） =====
+  /** 读取 AI 实例内真实建筑（全部区块）。 */
+  function aiRealBuildings(inst, types) {
+    const out = [];
+    const want = types && types.length ? types : null;
+    try {
+      const B = inst.dss.build;
+      const list = B.list();
+      if (!Array.isArray(list)) return null;
+      for (const e of list) {
+        if (!e) continue;
+        if (want && !want.includes(e.type)) continue;
+        let built = false;
+        try {
+          built = typeof B.isBuilt === 'function' ? B.isBuilt({ block: e.block, x: e.x, y: e.y }) === true : false;
+        } catch (err) {
+          built = false;
+        }
+        out.push({ block: e.block, x: e.x, y: e.y, type: e.type, built });
+      }
+    } catch (err) {
+      return null;
+    }
+    return out;
+  }
+  /** 同步 AI 真实科技（tier/nodes/unique/final/projects），世界层不推进研究。 */
+  function syncAITech(l, inst) {
+    const T = inst.tech;
+    const nodes = [];
+    try {
+      const arr = T.getCompletedNodes();
+      if (Array.isArray(arr)) for (const n of arr) if (typeof n === 'string') nodes.push(n);
+    } catch (err) {
+      aiIntegrationError(l.id, 'tech_nodes_read_failed', 'R2.tech.getCompletedNodes');
+      return false;
+    }
+    let tier = l.tech.tier;
+    try {
+      const tv = T.getTier();
+      if (Number.isInteger(tv)) tier = Math.max(1, Math.min(5, tv));
+    } catch (err) {
+      aiIntegrationError(l.id, 'tech_tier_read_failed', 'R2.tech.getTier');
+      return false;
+    }
+    const nextNodes = {};
+    for (const n of nodes) nextNodes[n] = true;
+    const projects = { industry: false, exploration: false };
+    try {
+      projects.industry = T.isProjectUnlocked('ring_megastructure') === true;
+      projects.exploration = T.isProjectUnlocked('human_database_repair') === true;
+    } catch (err) {
+      aiIntegrationError(l.id, 'tech_projects_read_failed', 'R2.tech.isProjectUnlocked');
+      return false;
+    }
+    const nextTech = { tier, points: 0, finalPoints: 0, final: false, nodes: nextNodes, unique: [] };
+    const temp = { id: l.id, tech: nextTech, projects };
+    applyTechDerived(temp);
+    const before = JSON.stringify([l.tech.tier, l.tech.nodes, l.tech.unique, l.tech.final, l.projects]);
+    l.tech.tier = nextTech.tier;
+    l.tech.points = 0;
+    l.tech.finalPoints = 0;
+    l.tech.nodes = nextTech.nodes;
+    l.tech.unique = nextTech.unique;
+    l.tech.final = nextTech.final;
+    l.projects.industry = temp.projects.industry;
+    l.projects.exploration = temp.projects.exploration;
+    const after = JSON.stringify([l.tech.tier, l.tech.nodes, l.tech.unique, l.tech.final, l.projects]);
+    if (before !== after) {
+      fire('r2_world_tech', { leaderId: l.id, tier: l.tech.tier, final: l.tech.final, projects: clone(l.projects), nodes: techNodeIds(l), by: 'ai_instance' });
+    }
+    return before !== after;
+  }
+  /**
+   * 同步 AI 真实蠕虫核心：真实 wormhole_core 数量决定 realCoreCount 与淘汰；
+   * homeColony 只对应实例 station_core 的真实核心；其余真实核心按顺序映射到无核心的 AI 世界殖民地。
+   * 不生成任何地图核心；额外核心等实例真实建造后才出现。
+   */
+  function syncAICores(l, inst, allBuildings) {
+    const cores = allBuildings.filter(function (b) { return b.type === 'wormhole_core' && b.built; });
+    const byBlock = {};
+    for (const c of cores) byBlock[c.block] = c;
+    const beforeCount = l.realCoreCount;
+    l.realCoreCount = cores.length;
+    // 清掉已经不存在的真实核心映射
+    for (const cid of l.colonies) {
+      const c = S.colonies[cid];
+      if (c && c.aiCoreBlock && !byBlock[c.aiCoreBlock]) c.aiCoreBlock = null;
+      if (c && c.id !== l.homeColony && c.aiCoreBlock === 'station_core') c.aiCoreBlock = null;
+    }
+    const used = {};
+    for (const cid of l.colonies) {
+      const c = S.colonies[cid];
+      if (c && c.aiCoreBlock) used[c.aiCoreBlock] = c.id;
+    }
+    const home = l.homeColony ? S.colonies[l.homeColony] : null;
+    if (home && home.owner === l.id && byBlock['station_core'] && !used['station_core']) {
+      home.aiCoreBlock = 'station_core';
+      used['station_core'] = home.id;
+    }
+    for (const cid of l.colonies) {
+      const c = S.colonies[cid];
+      if (!c || c.id === (home && home.id) || c.aiCoreBlock) continue;
+      for (const core of cores) {
+        if (core.block === 'station_core' || used[core.block]) continue;
+        c.aiCoreBlock = core.block;
+        used[core.block] = c.id;
+        break;
+      }
+    }
+    for (const cid of l.colonies) {
+      const c = S.colonies[cid];
+      if (!c) continue;
+      const next = !!c.aiCoreBlock;
+      if (!!c.hasCore !== next) {
+        c.hasCore = next;
+        if (next) c.coreLost = false;
+        fire('r2_world_colony_core', { leaderId: l.id, colonyId: c.id, systemId: c.systemId, hasCore: next, real: true, day: today() });
+      }
+    }
+    if (beforeCount !== l.realCoreCount) {
+      fire('r2_world_core_count', { leaderId: l.id, cores: l.realCoreCount, mapped: Object.keys(used).length, day: today() });
+    }
+  }
+  /** 同步 AI 实例真实防御塔（按世界殖民地对应的真实核心区块统计）。 */
+  function syncAITowers(l, inst, allBuildings) {
+    const counts = {};
+    for (const b of allBuildings) {
+      if (!b.built) continue;
+      if (b.type !== 'basic_turret' && b.type !== 'barrier_tower') continue;
+      if (!counts[b.block]) counts[b.block] = { basic_turret: 0, barrier_tower: 0 };
+      counts[b.block][b.type] += 1;
+    }
+    for (const cid of l.colonies) {
+      const c = S.colonies[cid];
+      if (!c) continue;
+      const block = c.aiCoreBlock || (c.id === l.homeColony ? 'station_core' : null);
+      c.realTowers = block && counts[block] ? { basic_turret: counts[block].basic_turret, barrier_tower: counts[block].barrier_tower } : { basic_turret: 0, barrier_tower: 0 };
+    }
+  }
+  /** 同步 AI 真实数据库修复终端（真实建成建筑才产生世界终端；真实建筑消失则世界终端失守）。 */
+  function syncAITerminal(l, inst, allBuildings) {
+    const terms = allBuildings.filter(function (b) { return b.type === 'database_terminal' && b.built; });
+    const existing = S.terminals[l.id];
+    if (terms.length === 0) {
+      if (existing) destroyTerminalRecord(existing, { reason: 'instance_building_gone', removeBuilding: false, instanceGone: true });
+      return;
+    }
+    let entry = null;
+    if (existing && existing.buildingAddr) {
+      entry = terms.filter(function (b) { return b.block === existing.buildingAddr.block && b.x === existing.buildingAddr.x && b.y === existing.buildingAddr.y; })[0] || null;
+    }
+    if (!entry) entry = terms[0];
+    if (!existing) {
+      let col = null;
+      for (const cid of l.colonies) {
+        const c = S.colonies[cid];
+        if (c && c.aiCoreBlock === entry.block) { col = c; break; }
+      }
+      if (!col) {
+        const h = S.colonies[l.homeColony];
+        if (h && h.owner === l.id) col = h;
+      }
+      if (!col) col = coreColonies(l.id)[0] || coloniesOf(l.id)[0] || null;
+      if (!col) return;
+      const t = ensureTerminalRecord(l.id, col.id, { built: true, readyDay: today(), buildingAddr: { block: entry.block, x: entry.x, y: entry.y } });
+      if (t) {
+        t.aiReal = true;
+        fire('r2_world_terminal_started', { leaderId: l.id, terminalId: t.id, colonyId: col.id, systemId: col.systemId, readyDay: today(), r1: true, ai: true });
+        fire('r2_world_terminal_built', { leaderId: l.id, terminalId: t.id, colonyId: col.id, systemId: col.systemId, day: today() });
+      }
+      return;
+    }
+    existing.aiReal = true;
+    const addr = existing.buildingAddr;
+    const changed = !addr || addr.block !== entry.block || addr.x !== entry.x || addr.y !== entry.y;
+    if (changed) existing.buildingAddr = { block: entry.block, x: entry.x, y: entry.y };
+    if (!existing.built) {
+      existing.built = true;
+      existing.readyDay = today();
+      fire('r2_world_terminal_built', { leaderId: l.id, terminalId: existing.id, colonyId: existing.colonyId, systemId: existing.systemId, day: today() });
+    }
+    const col = S.colonies[existing.colonyId];
+    if (!col || col.owner !== l.id) {
+      let nc = null;
+      for (const cid of l.colonies) {
+        const c = S.colonies[cid];
+        if (c && c.aiCoreBlock === entry.block) { nc = c; break; }
+      }
+      if (!nc) {
+        const h = S.colonies[l.homeColony];
+        if (h && h.owner === l.id) nc = h;
+      }
+      if (nc) {
+        existing.colonyId = nc.id;
+        existing.systemId = nc.systemId;
+        nc.terminalId = existing.id;
+      }
+    }
+  }
+  /** 从 AI 实例真实 tech.getShips() 读取可用舰船（owner 为该 AI）。 */
+  function aiShipsOf(inst, leaderId) {
+    try {
+      const list = inst.tech.getShips();
+      if (!Array.isArray(list)) return null;
+      return list.filter(function (s) { return s && (s.owner === leaderId || s.owner === null || s.owner === undefined); });
+    } catch (err) {
+      return null;
+    }
+  }
+  function aiShipStats(src) {
+    const stats = src && src.stats ? src.stats : {};
+    function n(v) {
+      const x = Number(v);
+      return Number.isFinite(x) ? x : 0;
+    }
+    return {
+      attack: Math.max(0, Math.round(n(stats.dps))),
+      defense: Math.max(0, Math.round(n(stats.maxShield) + n(stats.maxArmor))),
+      fuelCap: Math.max(0, Math.round(n(stats.fuel))),
+      cargoCap: Math.max(0, Math.round(n(stats.cargo))),
+      hullId: src.hullId || stats.hullId || null,
+      moduleIds: Array.isArray(src.moduleIds) ? src.moduleIds.slice() : (Array.isArray(stats.moduleIds) ? stats.moduleIds.slice() : []),
+    };
+  }
+  function applyAIShipStats(l, src) {
+    const st = aiShipStats(src);
+    const ship = l.ship;
+    ship.attack = st.attack;
+    ship.defense = st.defense;
+    ship.fuelCap = st.fuelCap;
+    ship.fuel = Math.min(ship.fuel, ship.fuelCap);
+    ship.cargoCap = st.cargoCap;
+    ship.hullId = st.hullId;
+    ship.moduleIds = st.moduleIds;
+    if (src.id) ship.sourceShipId = src.id;
+  }
+  function aiLatestShip(l, inst) {
+    const retired = Array.isArray(l.ship.retiredShipIds) ? l.ship.retiredShipIds : [];
+    const ships = aiShipsOf(inst, l.id).filter(function (s) { return s && typeof s.id === 'string' && !retired.includes(s.id); });
+    let best = null;
+    for (const s of ships) {
+      if (!best || (Number(s.builtDay) || 0) >= (Number(best.builtDay) || 0)) best = s;
+    }
+    return best;
+  }
+  /** 世界层单舰与真实实例舰船一一映射（同 r2-bridge 口径）；世界舰毁时 removeShip 只调一次。 */
+  function syncAIShip(l, inst) {
+    const ship = l.ship;
+    const ships = aiShipsOf(inst, l.id);
+    if (!ships) {
+      aiIntegrationError(l.id, 'ships_read_failed', 'R2.tech.getShips');
+      return;
+    }
+    if (!Array.isArray(ship.retiredShipIds)) ship.retiredShipIds = [];
+    if (ship.active) {
+      let src = ship.sourceShipId ? ships.filter(function (s) { return s.id === ship.sourceShipId; })[0] : null;
+      if (!src && !ship.sourceShipId) src = aiLatestShip(l, inst);
+      if (src) {
+        applyAIShipStats(l, src);
+        return;
+      }
+      // 真实实例里对应舰已不存在：世界舰同步失效（不再调用 removeShip；它已经没了）
+      if (ship.sourceShipId && !ship.retiredShipIds.includes(ship.sourceShipId)) ship.retiredShipIds.push(ship.sourceShipId);
+      destroyShipInternal(l.id, ship.system, { skipAiRemove: true });
+    }
+    if (!ship.active) {
+      const cand = aiLatestShip(l, inst);
+      if (!cand) return;
+      const st = aiShipStats(cand);
+      const r = enableShip(l.id, { attack: st.attack, defense: st.defense, fuelCap: st.fuelCap, cargoCap: st.cargoCap });
+      if (r && r.ok) {
+        ship.fuel = 0; // 新舰从真实实例船坞下水：燃料需从真实能量块加注
+        applyAIShipStats(l, cand);
+        fire('r2_world_ai_ship', { leaderId: l.id, shipId: cand.id, system: ship.system, day: today() });
+      }
+    }
+  }
+  function syncAILeader(l) {
+    const inst = aiInstanceFor(l.id);
+    if (!inst) {
+      l.aiReady = false;
+      return false;
+    }
+    l.aiReady = true;
+    const all = aiRealBuildings(inst);
+    if (!all) {
+      aiIntegrationError(l.id, 'buildings_read_failed', 'dss.build.list');
+      l.aiReady = false;
+      return false;
+    }
+    syncAITech(l, inst);
+    syncAICores(l, inst, all);
+    syncAITowers(l, inst, all);
+    syncAITerminal(l, inst, all);
+    syncAIShip(l, inst);
+    if (!l.eliminated && coreCount(l.id) <= 0) maybeEliminate(l.id, null);
+    return true;
+  }
+  /** 强制同步某 AI（或全部 AI）真实实例状态；brain 在完成科研/建造/造船后可调用。 */
+  W.syncAI = function (leaderId) {
+    requireStarted();
+    const ids = leaderId === undefined || leaderId === null
+      ? S.activeLeaders.filter(function (id) { return id !== S.playerId; })
+      : [actor(leaderId)];
+    const results = {};
+    for (const id of ids) {
+      const l = getLeader(id);
+      if (!l) {
+        results[id] = { ok: false, reason: 'no_leader' };
+        continue;
+      }
+      if (!l.ai) {
+        results[id] = { ok: false, reason: 'not_ai' };
+        continue;
+      }
+      results[id] = { ok: syncAILeader(l), reason: aiInstanceFor(l.id) ? undefined : 'ai_instance_unavailable' };
+    }
+    return { ok: true, results };
+  };
+  /** 世界舰毁时从真实实例船坞记录移除对应舰（只调一次；不存在则 no-op）。 */
+  function aiRemoveShip(leaderId, shipId) {
+    if (!shipId) return false;
+    const inst = aiInstanceFor(leaderId);
+    if (!inst) return false;
+    try {
+      if (inst.tech && typeof inst.tech.removeShip === 'function') return inst.tech.removeShip(shipId) === true;
+    } catch (err) {
+      void err;
+    }
+    return false;
+  }
+  /** 世界层毁 AI 真实建筑（终端等）：真实 dss.build.remove + 销毁返还材料（不返还进库存）。 */
+  function aiRemoveRealBuilding(leaderId, addr) {
+    const inst = aiInstanceFor(leaderId);
+    if (!inst || !addr) return { ok: false, reason: 'ai_instance_unavailable' };
+    try {
+      const B = inst.dss.build;
+      if (!B || typeof B.remove !== 'function') return { ok: false, reason: 'ai_remove_unsupported' };
+      const r = B.remove(addr, { destroyOverflow: true });
+      if (!r || r.ok !== true) return { ok: false, reason: r && r.reason ? r.reason : 'ai_remove_failed' };
+      const returned = r.returned || {};
+      if (Object.keys(returned).length > 0) aiTakeItems(inst, returned);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, reason: 'ai_remove_error' };
+    }
+  }
+  /** 世界层击毁 AI 核心：真实关闭实例核心所在区块（清空建筑/任务/物品，真实核心消失），不是只改 world 记录。 */
+  function aiDestroyRealCore(l, colony) {
+    const inst = aiInstanceFor(l.id);
+    if (!inst) return { ok: false, reason: 'ai_instance_unavailable' };
+    if (!colony || !colony.aiCoreBlock) return { ok: false, reason: 'ai_real_core_not_found' };
+    const block = colony.aiCoreBlock;
+    try {
+      const P = inst.dss.place;
+      if (!P || typeof P.state !== 'function' || typeof P.close !== 'function') return { ok: false, reason: 'ai_core_remove_unsupported' };
+      if (P.state(block) !== 'open') return { ok: false, reason: 'ai_core_not_open' };
+      if (!P.close(block)) return { ok: false, reason: 'ai_core_close_failed' };
+      return { ok: true, block };
+    } catch (err) {
+      return { ok: false, reason: 'ai_core_close_error' };
+    }
   }
 
   // ===== R1 事件同步：database_terminal / comm_station / 核心 =====
@@ -3648,9 +4271,21 @@
     if (S.winner) return;
     refreshPlayerTech();
     syncR1();
+    // 先同步每个 AI 的真实实例状态；无 ready 实例的 AI 当日冻结（不推进、不获得任何资源/科技/舰船/终端）
+    for (const id of S.activeLeaders) {
+      const l = S.leaders[id];
+      if (!l || l.eliminated || id === S.playerId) continue;
+      syncAILeader(l);
+      if (S.winner) break;
+    }
+    if (S.winner) {
+      fire('r2_world_tick', { day, winner: clone(S.winner) });
+      return;
+    }
     for (const id of S.activeLeaders) {
       const l = S.leaders[id];
       if (!l || l.eliminated) continue;
+      if (id !== S.playerId && !aiInstanceFor(id)) continue;
       arriveShip(l);
     }
     for (const id of S.activeLeaders) {
@@ -3673,6 +4308,7 @@
     for (const id of S.activeLeaders) {
       const l = S.leaders[id];
       if (!l || l.eliminated || id === S.playerId) continue;
+      if (!aiInstanceFor(l.id)) continue;
       aiDiplomacyTick(l);
       aiTradeTick(l);
       if (S.winner) break;

@@ -39,6 +39,138 @@ function grabCore(W, leaderId, coreId) {
   return pick;
 }
 
+// —— R2.ai 真实实例接口的显式测试替身（只模拟 win.R2.base/tech/dss 的公开方法，不产生世界层抽象资源）——
+function makeFakeAi(leaderId, opts) {
+  const o = opts || {};
+  const inventory = Object.assign({}, o.inventory || {});
+  const nodes = new Set(o.nodes || []);
+  const projects = Object.assign({ industry: false, exploration: false }, o.projects || {});
+  const ships = JSON.parse(JSON.stringify(o.ships || []));
+  const buildings = JSON.parse(JSON.stringify(o.buildings || [{ block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true }]));
+  const blockStates = Object.assign({ station_core: 'open' }, o.blockStates || {});
+  const needs = Object.assign({}, o.needs || {});
+  const blockers = JSON.parse(JSON.stringify(o.blockers || []));
+  const removedShips = [];
+  const removedBuildings = [];
+  function invCopy() {
+    return JSON.parse(JSON.stringify(inventory));
+  }
+  function hasItems(items) {
+    return Object.keys(items).every(function (k) { return (inventory[k] || 0) >= items[k]; });
+  }
+  const base = {
+    networkInventory: function () { return invCopy(); },
+    networkHas: function (items) { return hasItems(items); },
+    networkTake: function (items) {
+      if (!hasItems(items)) return false;
+      for (const k of Object.keys(items)) {
+        inventory[k] -= items[k];
+        if (inventory[k] <= 0) delete inventory[k];
+      }
+      return true;
+    },
+    networkAdd: function (items) {
+      for (const k of Object.keys(items)) inventory[k] = (inventory[k] || 0) + (items[k] || 0);
+      return {};
+    },
+  };
+  const tech = {
+    getCompletedNodes: function () { return Array.from(nodes); },
+    getShips: function () { return JSON.parse(JSON.stringify(ships)); },
+    getTier: function () { return Number.isInteger(o.tier) ? o.tier : 1; },
+    isProjectUnlocked: function (pid) {
+      if (pid === 'ring_megastructure') return !!projects.industry;
+      if (pid === 'human_database_repair') return !!projects.exploration;
+      return false;
+    },
+    removeShip: function (shipId) {
+      const i = ships.findIndex(function (s) { return s.id === shipId; });
+      if (i < 0) return false;
+      ships.splice(i, 1);
+      removedShips.push(shipId);
+      return true;
+    },
+  };
+  const dss = {
+    build: {
+      list: function () { return JSON.parse(JSON.stringify(buildings)); },
+      isBuilt: function (addr) {
+        return buildings.some(function (b) { return b.block === addr.block && b.x === addr.x && b.y === addr.y && b.built === true; });
+      },
+      remove: function (addr) {
+        const i = buildings.findIndex(function (b) { return b.block === addr.block && b.x === addr.x && b.y === addr.y; });
+        if (i < 0) return { ok: false, reason: 'no_building' };
+        removedBuildings.push({ block: addr.block, x: addr.x, y: addr.y });
+        buildings.splice(i, 1);
+        return { ok: true, returned: {}, destroyed: {} };
+      },
+    },
+    place: {
+      state: function (block) { return Object.prototype.hasOwnProperty.call(blockStates, block) ? blockStates[block] : 'open'; },
+      close: function (block) {
+        if (this.state(block) !== 'open') return false;
+        blockStates[block] = 'available';
+        for (let i = buildings.length - 1; i >= 0; i -= 1) {
+          if (buildings[i].block === block) {
+            removedBuildings.push({ block: buildings[i].block, x: buildings[i].x, y: buildings[i].y });
+            buildings.splice(i, 1);
+          }
+        }
+        return true;
+      },
+    },
+  };
+  const win = {
+    R2: {
+      base,
+      tech,
+      aiBrain: {
+        status: function () {
+          return {
+            day: 0,
+            inventory: invCopy(),
+            buildings: JSON.parse(JSON.stringify(buildings)),
+            ships: JSON.parse(JSON.stringify(ships)),
+            tech: { tier: tech.getTier(), nodes: Array.from(nodes), projects: JSON.parse(JSON.stringify(projects)) },
+            needs: JSON.parse(JSON.stringify(needs)),
+            blockers: JSON.parse(JSON.stringify(blockers)),
+          };
+        },
+      },
+    },
+    dss,
+  };
+  return {
+    rec: { leaderId, ready: true, win },
+    state: { inventory, nodes, projects, ships, buildings, blockStates, needs, blockers, removedShips, removedBuildings },
+  };
+}
+
+function attachFakeAi(g, leaderId, opts) {
+  const R2 = g.fx.ctx.R2;
+  if (!R2.ai) {
+    const ai = {
+      instances: {},
+      destroyed: [],
+      get: function (id) { return ai.instances[id] || null; },
+      destroy: function (id) {
+        if (ai.instances[id]) {
+          delete ai.instances[id];
+          ai.destroyed.push(id);
+        }
+      },
+    };
+    R2.ai = ai;
+  }
+  const inst = makeFakeAi(leaderId, opts);
+  R2.ai.instances[leaderId] = inst.rec;
+  return inst;
+}
+
+function activeAiIds(W) {
+  return W.activeLeaders().filter(function (id) { return id !== 'deepseek'; });
+}
+
 test('8 领袖目录：文化/母港/图像标记 ID/独有与最终科技', () => {
   const { W } = boot();
   assert.equal(Array.isArray(W.leaders), true);
@@ -331,7 +463,15 @@ test('外交：见面、结盟、共享星图、借用科技（解除失效）�
   assert.ok(W.visibleLeaders('deepseek').includes('claude'), '进入母星系应见到 claude');
   assert.equal(W.offerAlliance('deepseek', 'claude').reason, 'no_comm_station');
   W.grantCommStation('deepseek');
-  W.grantCommStation('claude');
+  const claudeInst = attachFakeAi(g, 'claude', {
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    tier: 5,
+    projects: { industry: false, exploration: false },
+  });
+  W.syncAI('claude');
   const beforeSystemIds = new Set(W.visibleMap('deepseek').systems.map((s) => s.id));
   const offer = W.offerAlliance('deepseek', 'claude');
   assert.equal(offer.ok, true, JSON.stringify(offer));
@@ -340,18 +480,20 @@ test('外交：见面、结盟、共享星图、借用科技（解除失效）�
   const afterSystemIds = new Set(W.visibleMap('deepseek').systems.map((s) => s.id));
   for (const sid of beforeSystemIds) assert.ok(afterSystemIds.has(sid));
   assert.ok(W.borrowedTech('deepseek').length === 0);
-  // claude 研究独有与最终科技后，同盟期间可借用，解除后失效
-  W.syncTech('claude', { tier: 3, nodes: ['claude_defense_protocol', 'claude_charter_bastion'], unique: ['claude_defense_protocol'], final: true });
+  // claude 的真实实例研究独有与最终科技后，同盟期间可借用，解除后失效
+  claudeInst.state.nodes.add('t3_specialty_claude_defense_protocol');
+  claudeInst.state.nodes.add('final_claude_charter_bulwark');
+  assert.equal(W.syncAI('claude').results.claude.ok, true);
   const borrowed = W.borrowedTech('deepseek');
-  assert.ok(borrowed.some((b) => b.from === 'claude' && b.nodeId === 'claude_defense_protocol' && b.kind === 'unique'));
-  assert.ok(borrowed.some((b) => b.from === 'claude' && b.nodeId === 'claude_charter_bastion' && b.kind === 'final'));
-  assert.equal(W.hasTech('deepseek', 'claude_defense_protocol'), true);
-  assert.equal(W.hasTech('deepseek', 'claude_charter_bastion'), true);
+  assert.ok(borrowed.some((b) => b.from === 'claude' && b.nodeId === 't3_specialty_claude_defense_protocol' && b.kind === 'unique'));
+  assert.ok(borrowed.some((b) => b.from === 'claude' && b.nodeId === 'final_claude_charter_bulwark' && b.kind === 'final'));
+  assert.equal(W.hasTech('deepseek', 't3_specialty_claude_defense_protocol'), true);
+  assert.equal(W.hasTech('deepseek', 'final_claude_charter_bulwark'), true);
   assert.equal(W.breakAlliance('deepseek', 'claude').ok, true);
   assert.equal(W.relation('deepseek', 'claude').status, 'neutral');
   assert.deepEqual(plain(W.borrowedTech('deepseek')), []);
-  assert.equal(W.hasTech('deepseek', 'claude_defense_protocol'), false);
-  assert.equal(W.hasTech('deepseek', 'claude_charter_bastion'), false);
+  assert.equal(W.hasTech('deepseek', 't3_specialty_claude_defense_protocol'), false);
+  assert.equal(W.hasTech('deepseek', 'final_claude_charter_bulwark'), false);
   // 宣战与求和
   assert.equal(W.declareWar('deepseek', 'claude').ok, true);
   assert.equal(W.relation('deepseek', 'claude').status, 'war');
@@ -385,6 +527,8 @@ test('征服胜利：消灭所有其他领袖；失去最后一个核心即淘�
   const g = newGame('deepseek', 4, 1001);
   const { W } = g;
   const aiIds = W.activeLeaders().filter((id) => id !== 'deepseek');
+  for (const id of aiIds) attachFakeAi(g, id, { buildings: [{ block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true }] });
+  W.syncAI();
   const first = W.homeColony(aiIds[0]);
   assert.equal(W.destroyCore(first.id, 'deepseek').ok, true);
   assert.equal(W.leader(aiIds[0]).eliminated, true);
@@ -402,39 +546,173 @@ test('征服胜利：消灭所有其他领袖；失去最后一个核心即淘�
   assert.equal(W.victory().gameOver, true);
 });
 
-test('AI：会研究/扩张/造舰/建终端、主动外交与市场交易', () => {
+test('AI 无 ready 实例：资源/科技/舰船/终端/工业/战略行动零推进', () => {
   const g = newGame('deepseek', 8, 777);
-  const { W, dss, logs } = g;
+  const { W, dss } = g;
   W.enableShip('deepseek', { fuel: 8 });
-  dss.time.advance(100);
-  assert.equal(W.winner(), null, '第 100 天不应已有赢家（固定种子）');
-  // 平衡 A：AI 研究变慢且终端需 T5；继续推进到 450 天再检查其发展（固定种子下此时仍未终局）。
-  dss.time.advance(300);
-  // T5 终端与世界层建造窗口；固定种子下该局在 458 天结束，450 天仍可观察。
-  dss.time.advance(50);
-  let maxTier = 0;
-  let anyShip = false;
-  let anyExpanded = false;
-  let anyTerminal = false;
-  for (const id of W.activeLeaders()) {
-    if (id === 'deepseek') continue;
+  dss.time.advance(120);
+  for (const id of activeAiIds(W)) {
     const l = W.leader(id);
-    maxTier = Math.max(maxTier, l.tech.tier);
-    if (l.ship.active || l.ship.destroyed || l.ship.rebuildDay !== null) anyShip = true;
-    if (W.colonies(id).length > 1) anyExpanded = true;
-    if (W.terminal(id)) anyTerminal = true;
+    assert.deepEqual(plain(W.resources(id)), {}, id + ' 不得凭空产生资源');
+    assert.equal(l.tech.tier, 1, id + ' 不得凭空研究');
+    assert.deepEqual(plain(l.tech.nodes), {});
+    assert.equal(l.tech.final, false);
+    assert.deepEqual(plain(l.tech.unique), []);
+    assert.equal(l.ship.active, false, id + ' 不得凭空造船');
+    assert.equal(l.ship.destroyed, false);
+    assert.equal(W.terminal(id), null, id + ' 不得凭空终端');
+    assert.equal(l.industry.active, false);
+    assert.equal(l.industry.progress, 0);
+    assert.equal(W.colonies(id).length, 1, id + ' 不得凭空扩张');
+    assert.equal(W.hasCommStation(id), false);
+    assert.equal(W.grantCommStation(id).reason, 'ai_comm_station_from_instance_only');
+    assert.equal(l.realCoreCount, 1, '起始核心来自设计；没有实例就不得再增长');
   }
-  assert.ok(maxTier >= 4, 'AI 应完成研究（maxTier=' + maxTier + '）');
-  assert.equal(anyShip, true, 'AI 应造出/发展舰船');
-  assert.equal(anyExpanded, true, 'AI 应扩张殖民地');
-  assert.equal(anyTerminal, true, 'AI 应建数据库修复终端');
-  const rel = W.relations().filter((r) => r.status !== 'neutral');
-  assert.ok(rel.length > 0, 'AI 应主动外交（结盟或宣战）');
-  const trades = W.marketHistory().filter((t) => t.leaderId !== 'deepseek');
-  assert.ok(trades.length > 0, 'AI 应参与市场交易');
-  // 价格已被 AI 交易推动过
-  assert.ok(W.marketGoods().some((x) => x.pressure !== 0));
-  assert.equal(logs.error.length, 0, '世界层推进不应有错误');
+  assert.equal(W.marketHistory().length, 0, 'AI 不得凭空交易');
+  assert.ok(W.relations().every((r) => r.status === 'neutral'), 'AI 不得凭空外交');
+  assert.equal(W.winner(), null);
+});
+
+test('AI 真实实例同步：库存/科技/舰船/终端/核心来自实例，世界层拒绝代造', () => {
+  const g = newGame('deepseek', 2, 911);
+  const { W } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 20, metal: 50, rare_ore: 3 },
+    nodes: ['t2_shipyard_hull'],
+    tier: 2,
+    ships: [{
+      id: 'ai_ship_1', owner: aiId, builtDay: 5, hullId: 'hull_t2_explorer', moduleIds: ['module_engine_basic'],
+      stats: { dps: 12, maxShield: 40, maxArmor: 100, fuel: 100, cargo: 20 },
+    }],
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+      { block: 'station_core', x: 30, y: 14, type: 'database_terminal', built: true },
+    ],
+  });
+  const r = W.syncAI(aiId);
+  assert.equal(r.results[aiId].ok, true);
+  const l = W.leader(aiId);
+  assert.deepEqual(plain(W.resources(aiId)), { energy_block: 20, metal: 50, rare_ore: 3 });
+  assert.deepEqual(plain(l.res), {}, 'AI 不得有 l.res 影子库存');
+  assert.equal(l.tech.tier, 2);
+  assert.deepEqual(plain(l.tech.nodes), { t2_shipyard_hull: true });
+  assert.equal(l.aiReady, true);
+  assert.equal(l.realCoreCount, 1);
+  const home = W.homeColony(aiId);
+  assert.equal(home.hasCore, true);
+  assert.equal(home.aiCoreBlock, 'station_core');
+  const ship = W.ship(aiId);
+  assert.equal(ship.active, true);
+  assert.equal(ship.sourceShipId, 'ai_ship_1');
+  assert.equal(ship.attack, 12);
+  assert.equal(ship.defense, 140);
+  assert.equal(ship.fuelCap, 100);
+  assert.equal(ship.cargoCap, 20);
+  assert.equal(ship.fuel, 0);
+  const term = W.terminal(aiId);
+  assert.ok(term && term.built === true);
+  assert.equal(term.buildingAddr.block, 'station_core');
+  assert.equal(term.colonyId, home.id);
+  assert.equal(W.hasCommStation(aiId), true);
+  // 世界层不得代造/代写 AI 真实状态
+  assert.equal(W.enableShip(aiId).reason, 'ai_ship_from_instance_only');
+  assert.equal(W.syncTech(aiId, { tier: 5 }).reason, 'ai_tech_from_instance_only');
+  assert.equal(W.addResources(aiId, { metal: 999 }).reason, 'ai_resources_from_instance_only');
+  assert.equal(W.buildTerminal(aiId, home.id).reason, 'ai_terminal_from_instance_only');
+  assert.equal(W.grantCommStation(aiId).reason, 'ai_comm_station_from_instance_only');
+  assert.deepEqual(plain(inst.state.inventory), { energy_block: 20, metal: 50, rare_ore: 3 }, '被拒绝的调用不得改动真实库存');
+});
+
+test('AI 市场与加注：按 brain status.needs 目标和 waiting_market 真实买卖', () => {
+  const g = newGame('deepseek', 2, 912);
+  const { W, dss } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 100, rare_ore: 2, rare_metal: 0, metal: 30 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    ships: [{ id: 'ai_ship_1', owner: aiId, builtDay: 1, stats: { dps: 10, maxShield: 10, maxArmor: 10, fuel: 20, cargo: 5 } }],
+    needs: { rare_ore: 10, rare_metal: 6, metal: 30, energy_block: 50 },
+    blockers: [{ code: 'waiting_market', items: { rare_metal: 6 } }],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  assert.equal(W.ship(aiId).active, true);
+  const before = plain(W.resources(aiId));
+  const ref = W.refuel(aiId, 3);
+  assert.equal(ref.ok, true, JSON.stringify(ref));
+  assert.equal(ref.added, 3);
+  assert.equal(W.resources(aiId).energy_block, before.energy_block - 3, '加注必须扣真实实例能量库存');
+  assert.equal(W.ship(aiId).fuel, 3);
+  // 让舰船离场（同时验证世界舰毁回写真实实例 removeShip 一次），后续只观察市场
+  W.destroyShip(aiId);
+  assert.deepEqual(inst.state.removedShips, ['ai_ship_1']);
+  assert.equal(W.ship(aiId).active, false);
+  dss.time.advance(30);
+  const after = plain(W.resources(aiId));
+  assert.ok(after.rare_metal > 0 && after.rare_metal <= 6, 'rare_metal 应补到 needs 目标且不超额');
+  assert.ok(after.rare_ore > 2 && after.rare_ore <= 10, 'rare_ore 应补到 needs 目标且不超额');
+  assert.ok(after.metal <= 30);
+  assert.ok(after.energy_block < before.energy_block - 3, '市场采购必须真实消耗实例能量库存');
+  const aiTrades = W.marketHistory().filter((t) => t.leaderId === aiId);
+  assert.ok(aiTrades.length > 0, 'AI 应通过世界市场执行真实交易');
+  assert.ok(aiTrades.some((t) => t.side === 'buy' && (t.itemId === 'rare_metal' || t.itemId === 'rare_ore')));
+  assert.deepEqual(plain(W.resources(aiId)), plain(inst.state.inventory), '世界层资源视图必须等于实例真实库存');
+});
+
+test('AI 市场缺少 brain status.needs：显式报错，不猜料交易', () => {
+  const g = newGame('deepseek', 2, 914);
+  const { W, dss, logs } = g;
+  const aiId = activeAiIds(W)[0];
+  attachFakeAi(g, aiId, {
+    inventory: { energy_block: 100, rare_ore: 0 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+  });
+  const rec = g.fx.ctx.R2.ai.get(aiId);
+  rec.win.R2.aiBrain.status = function () { return { needs: null, blockers: [] }; };
+  dss.time.advance(30);
+  assert.equal(W.marketHistory().filter((t) => t.leaderId === aiId).length, 0, '不得回退到猜料采购');
+  assert.ok(logs.warn.some((entry) => entry.map(String).join(' ').includes('no_brain_needs')), '应记录集成错误');
+});
+
+test('AI 真实损失回写：终端/核心从实例真实移除并触发淘汰', () => {
+  const g = newGame('deepseek', 2, 913);
+  const { W } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 10 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+      { block: 'station_core', x: 30, y: 14, type: 'database_terminal', built: true },
+    ],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  const term = W.terminal(aiId);
+  assert.ok(term && term.built);
+  const termAddr = term.buildingAddr;
+  const homeId = W.homeColony(aiId).id;
+  const tdr = W.destroyTerminal(homeId, 'deepseek');
+  assert.equal(tdr.ok, true, JSON.stringify(tdr));
+  assert.equal(W.terminal(aiId), null);
+  assert.ok(inst.state.removedBuildings.some((b) => b.block === termAddr.block && b.x === termAddr.x && b.y === termAddr.y), '真实 terminal 建筑应被移除');
+  assert.equal(inst.state.buildings.some((b) => b.type === 'database_terminal'), false);
+  const cdr = W.destroyCore(homeId, 'deepseek');
+  assert.equal(cdr.ok, true, JSON.stringify(cdr));
+  assert.equal(W.leader(aiId).eliminated, true);
+  assert.equal(inst.state.blockStates.station_core, 'available', '真实核心区块应关闭');
+  assert.equal(inst.state.buildings.length, 0);
+  assert.ok(g.fx.ctx.R2.ai.destroyed.includes(aiId), '淘汰应销毁真实实例');
+  const win = W.winner();
+  assert.ok(win);
+  assert.equal(win.line, 'conquest');
+  assert.equal(win.leaderId, 'deepseek');
 });
 
 test('存档：r2_world 提供者随 dss.save 保存/读档还原', () => {
@@ -534,20 +812,24 @@ test('登陆殖民：可殖民行星建立前哨；气体巨行星不可登陆',
 test('舰毁：核心掉落原地，任何领袖的舰船都可拾取', () => {
   const g = newGame('deepseek', 2, 1501);
   const { W } = g;
+  const aiId = activeAiIds(W)[0];
+  attachFakeAi(g, aiId, {
+    inventory: { energy_block: 5 },
+    ships: [{ id: 'ai_ship_1', owner: aiId, builtDay: 1, stats: { dps: 10, maxShield: 10, maxArmor: 10, fuel: 10, cargo: 4 } }],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  assert.equal(W.ship(aiId).active, true);
   W.enableShip('deepseek', { fuel: 5 });
   const pick = grabCore(W, 'deepseek', 'db_core_1');
   assert.equal(pick.ok, true);
-  const sysId = W.core('db_core_1').systemId;
+  const aiHome = W.leader(aiId).homeSystem;
+  shipAt(W, 'deepseek', aiHome);
   W.destroyShip('deepseek');
   const dropped = W.core('db_core_1');
   assert.equal(dropped.location, 'loose');
   assert.equal(dropped.holder, null);
-  assert.equal(dropped.systemId, sysId);
-  // 另一个领袖的舰船到达该星系即可拾取
-  const aiId = W.activeLeaders().find((id) => id !== 'deepseek');
-  assert.equal(W.enableShip(aiId, { fuel: 5 }).ok, true);
-  W.syncShip(aiId, { system: sysId });
-  assert.equal(W.enterSystem(aiId, sysId).ok, true);
+  assert.equal(dropped.systemId, aiHome);
+  // AI 的真实舰船在母星系（世界单舰来自实例），即可拾取掉落核心
   const pickedByAi = W.pickupCore(aiId, 'db_core_1');
   assert.equal(pickedByAi.ok, true, JSON.stringify(pickedByAi));
   assert.equal(W.core('db_core_1').holder, aiId);
@@ -555,30 +837,48 @@ test('舰毁：核心掉落原地，任何领袖的舰船都可拾取', () => {
 });
 
 test('AI 主动攻击：玩家舰船不在场时，敌对 AI 按抽象属性结算并毁掉玩家核心', () => {
-  const g = newGame('deepseek', 2, 1601);
+  // 找一个 AI 母星系与玩家母星系相邻的种子（真实世界规则跃迁，不使用传送）
+  let g = null;
+  let aiId = null;
+  for (let seed = 1; seed < 300 && !g; seed += 1) {
+    const cand = newGame('deepseek', 2, seed);
+    const id = activeAiIds(cand.W)[0];
+    const a = cand.W.leader('deepseek').homeSystem;
+    const b = cand.W.leader(id).homeSystem;
+    const adjacent = cand.W.lanes().some((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a));
+    if (adjacent) {
+      g = cand;
+      aiId = id;
+    }
+  }
+  assert.ok(g, '应能找到相邻母星系的种子');
   const { W, dss } = g;
-  const aiId = W.activeLeaders().find((id) => id !== 'deepseek');
   const playerHome = W.leader('deepseek').homeSystem;
-  // 双方舰船先在 AI 母星系见面，再让玩家舰船离开母星系
-  W.enableShip('deepseek', { fuel: 5 });
-  assert.equal(W.enableShip(aiId, { fuel: 5 }).ok, true);
   const aiHome = W.leader(aiId).homeSystem;
+  attachFakeAi(g, aiId, {
+    inventory: { energy_block: 30 },
+    ships: [{ id: 'ai_ship_1', owner: aiId, builtDay: 1, stats: { dps: 200, maxShield: 50, maxArmor: 50, fuel: 20, cargo: 4 } }],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  // 玩家去 AI 母星系见面；宣战后把玩家舰船停到第三星系（玩家不在母星系）
+  W.enableShip('deepseek', { fuel: 5 });
   shipAt(W, 'deepseek', aiHome);
   assert.equal(W.enterSystem('deepseek', aiHome).ok, true);
   assert.ok(W.visibleLeaders('deepseek').includes(aiId), '应见到 AI 领袖');
   W.grantCommStation('deepseek');
-  W.grantCommStation(aiId);
   assert.equal(W.declareWar('deepseek', aiId).ok, true);
-  // AI 舰船被放到玩家母星系（模拟其抵达）；玩家舰船停在 AI 母星系（不在场）
-  shipAt(W, aiId, playerHome);
+  const third = W.systems().map((s) => s.id).find((id) => id !== playerHome && id !== aiHome);
+  shipAt(W, 'deepseek', third);
   const def = W.colonyDefense(W.homeColony('deepseek').id);
   assert.ok(def > 0);
-  dss.time.advance(1);
+  const beforeEnergy = W.resources(aiId).energy_block;
+  for (let i = 0; i < 12 && !W.winner(); i += 1) dss.time.advance(1);
   const win = W.winner();
   assert.ok(win, '玩家失去唯一核心后应判定征服胜利');
   assert.equal(win.line, 'conquest');
   assert.equal(win.leaderId, aiId);
   assert.equal(W.leader('deepseek').eliminated, true);
+  assert.ok(W.resources(aiId).energy_block < beforeEnergy, 'AI 跃迁/加注应消耗真实实例能量库存');
 });
 
 test('外交提案：AI 向玩家发结盟/求和提案，玩家回应后生效', () => {
@@ -589,7 +889,12 @@ test('外交提案：AI 向玩家发结盟/求和提案，玩家回应后生效'
   shipAt(W, 'deepseek', claude.homeSystem);
   assert.equal(W.enterSystem('deepseek', claude.homeSystem).ok, true);
   W.grantCommStation('deepseek');
-  W.grantCommStation('claude');
+  attachFakeAi(g, 'claude', {
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+  });
   const offer = W.offerAlliance('claude', 'deepseek');
   assert.equal(offer.ok, true, JSON.stringify(offer));
   assert.equal(offer.pending, true);
