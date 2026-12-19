@@ -682,6 +682,36 @@ test('AI 市场缺少 brain status.needs：显式报错，不猜料交易', () =
   assert.ok(logs.warn.some((entry) => entry.map(String).join(' ').includes('no_brain_needs')), '应记录集成错误');
 });
 
+test('AI 市场 surplus：只卖真实库存中超过 needs 目标的物资，不超卖/不超买', () => {
+  const g = newGame('deepseek', 2, 915);
+  const { W, dss } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 100, metal: 50, rare_ore: 10 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    needs: { metal: 20, rare_ore: 10 },
+    blockers: [],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  const before = plain(W.resources(aiId));
+  dss.time.advance(30);
+  const after = plain(W.resources(aiId));
+  assert.equal(after.metal, before.metal - cfgSellLimit(W), '只按单周期限额卖出超过 needs 目标的 metal');
+  assert.equal(after.rare_ore, before.rare_ore, '达到 needs 目标的物资不卖');
+  assert.ok(after.energy_block > before.energy_block, '卖出获得真实能量库存');
+  const sells = W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'sell');
+  assert.ok(sells.some((t) => t.itemId === 'metal'), '应记录真实 surplus 卖出');
+  assert.equal(W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'buy').length, 0, '没有缺口时不得买入');
+  assert.deepEqual(plain(W.resources(aiId)), plain(inst.state.inventory));
+});
+
+function cfgSellLimit(W) {
+  return W.cfg.aiMarketSellLimit;
+}
+
 test('AI 真实损失回写：终端/核心从实例真实移除并触发淘汰', () => {
   const g = newGame('deepseek', 2, 913);
   const { W } = g;
