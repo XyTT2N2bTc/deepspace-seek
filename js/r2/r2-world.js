@@ -1988,7 +1988,7 @@
       let hasShip = false;
       if (typeof T.hasShip === 'function') {
         const v = safeCall(function () { return T.hasShip(); });
-        hasShip = v === true || !!(v && typeof v === 'object');
+        hasShip = v !== false && v !== undefined && v !== null && !(typeof v.then === 'function') && (v === true || typeof v === 'object');
       } else if (T.state && T.state.ship && (T.state.ship.built === true || T.state.ship.active === true)) {
         hasShip = true;
       }
