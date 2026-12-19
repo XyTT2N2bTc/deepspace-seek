@@ -1,0 +1,711 @@
+/* R2 母港/殖民地界面（r2-base-ui.js）布局样式。只做布局、定位、缩放、透明度；所有美术来自 assets/r2/ 用户手绘 PNG。 */
+#s7h3n .htz {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px 94px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#s7h3n .htz *,
+#s7h3n .htz *::before,
+#s7h3n .htz *::after {
+  box-sizing: border-box;
+}
+
+/* 面板紧凑边距（仍使用 r2.css 里 9-slice 的手绘框体） */
+#s7h3n .htz .muhz3 {
+  border-width: 12px;
+  padding: 4px 10px;
+}
+#s7h3n .htz .k0s {
+  border-width: 16px;
+  padding: 6px 12px;
+}
+
+/* 顶部 HUD */
+#s7h3n .htz .uwi9 {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+#s7h3n .htz .i55n {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+#s7h3n .htz .jdwcd {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 196px;
+  min-height: 54px;
+}
+#s7h3n .htz .cngt0 {
+  display: block;
+  height: 46px;
+  width: auto;
+  max-width: 56px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#s7h3n .htz .jffrw {
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: bold;
+}
+#s7h3n .htz .x1i {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.8;
+}
+#s7h3n .htz .paup5 {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 168px;
+}
+#s7h3n .htz .i4n {
+  font-size: 24px;
+  line-height: 1.05;
+  letter-spacing: 1px;
+  font-weight: bold;
+}
+#s7h3n .htz .m7wg {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.82;
+}
+#s7h3n .htz .fuc8 {
+  font-size: 13px;
+  line-height: 1.2;
+  opacity: 0.82;
+}
+#s7h3n .htz .vsn5 {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+#s7h3n .htz .tynt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+#s7h3n .htz .svg78 {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#s7h3n .htz .nrs {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+#s7h3n .htz .krhka {
+  font-size: 17px;
+  font-weight: bold;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#s7h3n .htz .fumcg {
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#s7h3n .htz .u0m {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.2;
+  min-width: 0;
+}
+#s7h3n .htz .onoyf {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#s7h3n .htz .vsn5 .pejd {
+  width: 100%;
+  height: 12px;
+  margin-left: 32px;
+  max-width: 320px;
+}
+#s7h3n .htz .vsn5 .ftmkj {
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+}
+#s7h3n .htz .on1 {
+  display: flex;
+  align-items: center;
+  gap: 4px 10px;
+  flex-wrap: wrap;
+  min-height: 32px;
+}
+#s7h3n .htz .xbpk4 {
+  font-size: 15px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#s7h3n .htz .wa93j {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+#s7h3n .htz .yxdq4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 14px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+#s7h3n .htz .yxdq4 .svg78 {
+  width: 24px;
+  height: 24px;
+}
+#s7h3n .htz .yxdq4 b {
+  font-size: 15px;
+}
+#s7h3n .htz .qqbqe {
+  opacity: 0.85;
+}
+#s7h3n .htz .um8n {
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0.82;
+}
+
+/* 主区：地图 + 侧栏 */
+#s7h3n .htz .iainz {
+  flex: 1 1 auto;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+}
+#s7h3n .htz .bjf {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  gap: 4px;
+}
+#s7h3n .htz .g34jt {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+#s7h3n .htz .q50c {
+  font-size: 19px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#s7h3n .htz .tv569 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+#s7h3n .htz .w3ny {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+#s7h3n .htz .d3a6 {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: default;
+}
+#s7h3n .htz .rj4r {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+#s7h3n .htz .rj4r * {
+  pointer-events: none;
+}
+#s7h3n .htz .md3rh,
+#s7h3n .htz .rqba {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+#s7h3n .htz .m1oy {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-position: center;
+}
+#s7h3n .htz .yfpm {
+  position: absolute;
+}
+#s7h3n .htz .l8h {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+#s7h3n .htz .hh5 {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.1;
+  word-break: break-all;
+}
+#s7h3n .htz .ffykw {
+  position: absolute;
+  display: none;
+  object-fit: fill;
+}
+#s7h3n .htz .o7xd3 {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+#s7h3n .htz .n3z {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+}
+#s7h3n .htz .b844h {
+  position: relative;
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.1;
+  word-break: break-all;
+}
+#s7h3n .htz .lpe {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  text-align: center;
+  padding: 20px;
+}
+#s7h3n .htz .onork {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: 20px;
+  font-size: 13px;
+  line-height: 1.2;
+}
+#s7h3n .htz .mu7 {
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-all;
+}
+#s7h3n .htz .s0y {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  opacity: 0.7;
+}
+
+/* 侧栏 */
+#s7h3n .htz .unz {
+  flex: 0 0 356px;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+#s7h3n .htz .a94d {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  gap: 4px;
+}
+#s7h3n .htz .izlct {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#s7h3n .htz .kt6ov {
+  font-size: 19px;
+  font-weight: bold;
+}
+#s7h3n .htz .lfa {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  font-size: 14px;
+  line-height: 1.3;
+  padding-right: 2px;
+}
+#s7h3n .htz .o4620 {
+  margin: 0 0 8px 0;
+}
+#s7h3n .htz .e6qq {
+  font-size: 15px;
+  font-weight: bold;
+  margin: 0 0 3px 0;
+}
+#s7h3n .htz .jz3 {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 1px 0;
+}
+#s7h3n .htz .b04 {
+  flex: 0 0 74px;
+  opacity: 0.72;
+}
+#s7h3n .htz .vps {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-all;
+}
+#s7h3n .htz .ey9 {
+  font-size: 21px;
+  font-weight: bold;
+  line-height: 1.15;
+}
+#s7h3n .htz .qbvc {
+  margin: 2px 0 6px 0;
+  opacity: 0.9;
+}
+#s7h3n .htz .qcnq {
+  opacity: 0.72;
+}
+#s7h3n .htz .kro7q {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin: 2px 0;
+}
+#s7h3n .htz .z3v {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#s7h3n .htz .z3v b {
+  font-size: 13px;
+}
+#s7h3n .htz .fuv43 {
+  display: block;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+#s7h3n .htz .flov.bq3r {
+  width: 34px;
+  height: 34px;
+  position: relative;
+  flex: 0 0 auto;
+}
+#s7h3n .htz .z31v {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  object-fit: contain;
+  display: block;
+}
+#s7h3n .htz .fq1m {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 4px 0;
+}
+#s7h3n .htz .bvbz {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 4px 0;
+}
+#s7h3n .htz .sm7ko.isf1i {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 3px 8px;
+  border-width: 8px;
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: normal;
+  text-align: left;
+  cursor: pointer;
+}
+#s7h3n .htz .isf1i .auh1 {
+  font-weight: bold;
+}
+#s7h3n .htz .isf1i .lue6t {
+  font-size: 11px;
+  opacity: 0.85;
+  white-space: normal;
+  word-break: break-all;
+}
+#s7h3n .htz .isf1i:disabled,
+#s7h3n .htz .isf1i.d32pf {
+  opacity: 0.45;
+  cursor: default;
+}
+#s7h3n .htz .yhn.pc5qc {
+  min-width: 0;
+  min-height: 0;
+  padding: 1px 8px;
+  font-size: 14px;
+  border-width: 8px;
+  white-space: nowrap;
+}
+#s7h3n .htz .yhn.pc5qc:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#s7h3n .htz .hzx7 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0;
+}
+#s7h3n .htz .hzx7 .n321 {
+  flex: 1 1 auto;
+  min-width: 60px;
+  width: auto;
+  height: 15px;
+}
+#s7h3n .htz .hzx7 .ftmkj {
+  left: 2px;
+  top: 2px;
+  bottom: 2px;
+}
+#s7h3n .htz .gvfw2 {
+  margin: 4px 0;
+  font-size: 13px;
+}
+#s7h3n .htz .t3vqn {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+/* 底部建造栏（导航保留在更下方） */
+#s7h3n .htz .fk2fm {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+}
+#s7h3n .htz .evs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 28px;
+}
+#s7h3n .htz .zxi8 {
+  font-size: 18px;
+  font-weight: bold;
+  white-space: nowrap;
+}
+#s7h3n .htz .gugg {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+#s7h3n .htz .tboib {
+  flex: 1 1 auto;
+  min-width: 120px;
+  font-size: 13px;
+  opacity: 0.8;
+  text-align: right;
+}
+#s7h3n .htz .f35 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 1px 0 3px 0;
+  min-height: 0;
+}
+#s7h3n .htz .xpo7v {
+  font-size: 14px;
+  opacity: 0.8;
+  padding: 8px 0;
+}
+#s7h3n .htz .sm7ko.y9m {
+  flex: 0 0 132px;
+  width: 132px;
+  height: 92px;
+  min-width: 0;
+  min-height: 0;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 1px;
+  padding: 2px 4px;
+  border-width: 10px;
+  font-size: 13px;
+  line-height: 1.15;
+  white-space: normal;
+  overflow: hidden;
+}
+#s7h3n .htz .ash {
+  width: 38px;
+  height: 38px;
+  flex: 0 0 auto;
+  position: relative;
+  overflow: hidden;
+}
+#s7h3n .htz .xofp {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  object-fit: contain;
+  display: block;
+}
+#s7h3n .htz .y2cot {
+  font-size: 13px;
+  font-weight: bold;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#s7h3n .htz .mnfsg {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+#s7h3n .htz .u1o {
+  font-size: 11px;
+  opacity: 0.9;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 标签页（殖民地切换 / 建造分类）紧凑版，仍用 r2.css 的 tab 手绘框 */
+#s7h3n .htz .gm26.tuyj {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 7px;
+  font-size: 14px;
+  border-width: 9px;
+}
+#s7h3n .htz .gm26.bc2 {
+  min-width: 0;
+  min-height: 0;
+  padding: 0 7px;
+  font-size: 14px;
+  border-width: 9px;
+}
+#s7h3n .htz .gm26:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 屏幕内提示条 */
+#s7h3n .htz .k55g {
+  position: absolute;
+  left: 50%;
+  bottom: 98px;
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: 76vw;
+  pointer-events: none;
+  font-size: 16px;
+  white-space: normal;
+  text-align: center;
+}
+/* 交付手绘地砖/建筑/舰船是透明底白墨线；地图内部必须垫用户画的深空底，避免白线在白纸上消失。 */
+#s7h3n .htz .d3a6 {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+#s7h3n .htz .d3a6 .hh5,
+#s7h3n .htz .d3a6 .b844h,
+#s7h3n .htz .d3a6 .lpe {
+  color: #f2f2f2;
+}
+/* 建造卡里的建筑图同样是白墨透明底，给图标槽垫深空底，避免在纸面板上隐身。 */
+#s7h3n .htz .ash {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+#s7h3n .htz .fuv43,
+#s7h3n .htz .z31v,
+#s7h3n .htz .svg78 {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}

@@ -1,0 +1,715 @@
+/* R2 管理界面（科技/船坞/外交/市场/终端）布局与排版。只用布局、间距、字体与透明度；
+   框体/按钮/槽位/进度条/图标全部来自 r2.css 的 UI 类与 assets/r2 手绘 PNG。 */
+
+/* ————— 通用 ————— */
+.x91gi {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px 26px 88px;
+  color: #111;
+  font-size: 17px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+.g11r {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+}
+.mg3 {
+  min-width: 0;
+}
+.jlkj {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  line-height: 1.15;
+}
+.fkv {
+  margin-top: 2px;
+  font-size: 15px;
+  opacity: 0.78;
+  line-height: 1.4;
+}
+.rs6 {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.rs6 .sm7ko {
+  min-width: 96px;
+  min-height: 42px;
+  border-width: 12px;
+  font-size: 18px;
+}
+.x69 {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  gap: 14px;
+}
+.n11v {
+  align-items: center;
+  justify-content: center;
+}
+.mxy {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+  padding-right: 4px;
+}
+.x5kn {
+  font-size: 17px;
+  line-height: 1.75;
+}
+.bf3 {
+  max-width: 780px;
+  padding: 18px 28px 22px;
+}
+.x70b {
+  flex: 0 0 auto;
+  min-height: 24px;
+  font-size: 16px;
+  line-height: 1.4;
+  opacity: 0.85;
+  white-space: pre-wrap;
+}
+.so3 {
+  font-weight: 700;
+  opacity: 1;
+}
+.vji {
+  font-weight: 600;
+  opacity: 1;
+}
+.nd9e9 {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.x91gi .flov {
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+.x91gi .n321 {
+  width: 100%;
+  flex: 0 0 auto;
+}
+.x91gi .ftmkj {
+  max-width: calc(100% - 8px);
+}
+.x91gi .muhz3 {
+  padding: 10px 14px;
+}
+.x91gi .k0s {
+  padding: 18px 22px;
+}
+.x91gi input,
+.x91gi select {
+  font: inherit;
+  color: inherit;
+}
+
+/* 缺纸回退：没有 bg/paper.png 时（已切 bg/base.png 或纯黑）用浅色文字，避免黑字黑底不可读 */
+#s7h3n .h4vxp {
+  background-color: #000;
+}
+#s7h3n .h4vxp .x91gi {
+  color: #eee;
+}
+#s7h3n .h4vxp .x91gi .k0s,
+#s7h3n .h4vxp .x91gi .muhz3,
+#s7h3n .h4vxp .x91gi .uam {
+  color: #eee;
+  border-width: 0;
+  padding: 8px 10px;
+}
+#s7h3n .h4vxp .x91gi .gm26 {
+  color: #eee;
+}
+
+/* ————— 科技树 ————— */
+.c69 {
+  gap: 8px;
+}
+.c18r {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.zdw {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.lw0 {
+  font-size: 16px;
+  opacity: 0.75;
+  letter-spacing: 1px;
+}
+.c18r .gm26 {
+  min-width: 64px;
+  min-height: 40px;
+  border-width: 12px;
+  padding: 0 8px;
+  font-size: 17px;
+}
+.ef1 {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.je3ka {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  align-content: start;
+  padding-right: 4px;
+}
+.tv93 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.tv93 .flov,
+.um1qm {
+  width: 52px;
+  height: 52px;
+}
+.tg0k {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.lo1 {
+  font-size: 18px;
+  line-height: 1.3;
+  font-weight: 600;
+}
+.exb {
+  font-size: 13px;
+  opacity: 0.72;
+  line-height: 1.4;
+}
+.vyb5 {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.tv93.state-unlocked .vyb5 {
+  font-weight: 700;
+}
+.tv93.state-locked .vyb5 {
+  opacity: 0.82;
+}
+.tv93.selected {
+  transform: translateY(-2px);
+  font-weight: 700;
+}
+.lxw {
+  flex: 0 0 36%;
+  max-width: 580px;
+  min-width: 360px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.efr {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+.ez1th {
+  flex: 0 0 auto;
+}
+.bvs {
+  flex: 0 0 auto;
+}
+.p19 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1.35;
+  margin-bottom: 4px;
+}
+.c3g {
+  font-size: 17px;
+  margin-top: 10px;
+  margin-bottom: 2px;
+  opacity: 0.9;
+}
+.ia0b {
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.hmq {
+  font-weight: 700;
+}
+.k17e {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.jzmm {
+  gap: 10px;
+  margin-top: 12px;
+}
+.jzmm .sm7ko {
+  min-width: 112px;
+  min-height: 40px;
+  border-width: 12px;
+  font-size: 18px;
+}
+.jzmm .n321 {
+  flex: 1 1 140px;
+}
+.mqvs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.sdc {
+  width: 68px;
+  height: 68px;
+}
+.xhn {
+  min-width: 0;
+}
+.pvp {
+  margin: 0;
+  padding-left: 22px;
+}
+.pvp li {
+  font-size: 15px;
+  line-height: 1.65;
+}
+.s20ka {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.imu9 {
+  width: 30px !important;
+  height: 30px !important;
+}
+.ez1th .gm26 {
+  min-width: 56px;
+  min-height: 36px;
+  border-width: 10px;
+  padding: 0 6px;
+  font-size: 16px;
+}
+
+/* ————— 船坞 ————— */
+.cuww6 {
+  gap: 8px;
+}
+.bqw {
+  flex: 1 1 46%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.z84u {
+  flex: 1 1 54%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.g5wnx,
+.evu2 {
+  flex: 0 0 auto;
+}
+.i3qs {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1.35;
+  margin-bottom: 4px;
+}
+.r31 {
+  font-size: 17px;
+  margin-top: 10px;
+}
+.e2ey6 {
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.vj7 {
+  font-weight: 700;
+}
+.fof {
+  font-size: 14px;
+  opacity: 0.78;
+}
+.htj {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.htj .sm7ko {
+  min-width: 110px;
+  min-height: 40px;
+  border-width: 12px;
+  font-size: 18px;
+}
+.z8v {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 4px 0;
+}
+.z8v.selected {
+  font-weight: 600;
+}
+.o19d3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.dr8 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.d6zi {
+  width: 84px;
+  height: 84px;
+}
+.sjekk {
+  min-width: 0;
+}
+.waonr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  min-height: 34px;
+}
+.ms34 {
+  min-width: 48px;
+  font-weight: 600;
+  font-size: 16px;
+}
+.a9udv {
+  min-width: 180px;
+  max-width: 60%;
+  font-size: 16px;
+}
+.b5s1 {
+  width: 34px !important;
+  height: 34px !important;
+}
+.cer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 4px;
+}
+.rm7yp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rm7yp.missing {
+  font-weight: 700;
+}
+.dhf {
+  width: 36px !important;
+  height: 36px !important;
+}
+.shp30 {
+  margin: 4px 0 6px;
+  padding-left: 22px;
+}
+.shp30 li {
+  font-size: 15px;
+  line-height: 1.6;
+}
+.q5dc1 {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 8px;
+}
+.gpeo9 {
+  display: block;
+  width: 100%;
+  margin: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.gpeo9.selected {
+  transform: translateY(-2px);
+  font-weight: 700;
+}
+.gpeo9.locked {
+  opacity: 0.88;
+}
+.djg {
+  width: 96px !important;
+  height: 96px !important;
+  margin-bottom: 4px;
+}
+.kjh {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 8px;
+}
+.f5q7 {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+.f5q7.locked {
+  opacity: 0.85;
+}
+.jtpf {
+  width: 44px !important;
+  height: 44px !important;
+}
+.u9u {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bqw::-webkit-scrollbar,
+.z84u::-webkit-scrollbar,
+.je3ka::-webkit-scrollbar,
+.efr::-webkit-scrollbar,
+.mxy::-webkit-scrollbar {
+  width: 10px;
+}
+
+/* ————— 通讯外交 ————— */
+.lmgj,
+.am3,
+.pewr {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bv9,
+.vu5e,
+.nzqd4 {
+  flex: 0 0 auto;
+}
+.icefo,
+.kv8,
+.v6i {
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  line-height: 1.35;
+  margin-bottom: 4px;
+}
+.fwhi,
+.s3r6,
+.g9e4 {
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.rog9q,
+.vlvsw,
+.brc8 {
+  font-weight: 700;
+}
+.trk3d {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+}
+.trk3d .sm7ko,
+.jjbj0 .sm7ko {
+  min-width: 96px;
+  min-height: 38px;
+  border-width: 12px;
+  font-size: 17px;
+}
+.aev {
+  display: flex;
+  gap: 14px;
+  margin: 8px 0;
+  align-items: flex-start;
+}
+.kb002 {
+  flex: 0 0 120px;
+  min-height: 150px;
+}
+.p4d {
+  display: block;
+  width: 120px;
+  height: 160px;
+  object-fit: contain;
+  object-position: top center;
+}
+.ogh0 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.x86qa {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.klj {
+  font-size: 14px;
+  opacity: 0.78;
+  line-height: 1.5;
+}
+.ojaz2 {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+.jjbj0 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ————— 贸易市场 ————— */
+.t02 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  flex-wrap: wrap;
+}
+.ywj0 {
+  width: 52px !important;
+  height: 52px !important;
+}
+.e2hr {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ihy {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.iko {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tln {
+  width: 76px;
+  font-size: 16px;
+}
+.iko .sm7ko {
+  min-width: 84px;
+  min-height: 38px;
+  border-width: 12px;
+  font-size: 17px;
+}
+
+/* ————— 数据库终端 ————— */
+.sxl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.sxl .sm7ko {
+  min-width: 130px;
+  min-height: 38px;
+  border-width: 12px;
+  font-size: 17px;
+}
+.xry1u {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 0;
+}
+.fxbjj {
+  width: 48px !important;
+  height: 48px !important;
+}
+.osm7 {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 窄一些的窗口：右栏收窄，避免标题和按钮换行太碎 */
+@media (max-width: 1500px) {
+  .x91gi {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .lxw {
+    flex-basis: 40%;
+    min-width: 320px;
+  }
+  .je3ka {
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  }
+}
+/* 用户手绘的船体/核心/建筑图标是透明底白墨，技科/船坞/终端的浅色槽位需要深空底才能看见；不透明图标不受影响。 */
+#s7h3n .nd9e9 {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
