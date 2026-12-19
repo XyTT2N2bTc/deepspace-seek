@@ -16,12 +16,13 @@ const WORLD_FULL = [
   'r2/r2-tech-data', 'r2/r2-tech-research', 'r2/r2-tech-shipyard',
   'r2/r2-world-data', 'r2/r2-world',
 ];
-// 与 r2-ai-runtime.js 的 SCRIPTS 保持一致（不含 world/bridge/UI；r2-ai-brain 由 lead 接入后追加）。
+// 与 r2-ai-runtime.js 的 SCRIPTS 保持一致（不含 world/bridge/UI）。
 const AI_SCRIPTS = [
   '00-core', '10-time', '20-place', '21-grid', '25-avatar', '30-item', '40-build', '45-wormhole',
   '50-compute', '60-drone', '80-start', '90-save',
   'r2/r2-base-content', 'r2/r2-base-start', 'r2/r2-base-power', 'r2/r2-base-auto',
   'r2/r2-tech-data', 'r2/r2-tech-research', 'r2/r2-tech-shipyard',
+  'r2/r2-ai-brain',
 ];
 
 test('真实 AI 实例集成：world 只从真实 base/tech 读取并真实扣款/移除终端与核心', () => {
@@ -125,4 +126,92 @@ test('真实 AI 实例集成：world 只从真实 base/tech 读取并真实扣�
   assert.equal(winState.line, 'conquest');
   assert.equal(winState.leaderId, 'deepseek');
   assert.equal(w.logs.error.length, 0, '真实实例集成路径不应有错误日志');
+});
+
+test('真实 AI 实例工业路径：世界采购补足真实 industryCost，下一天由真实库存启动并完成工业胜利', () => {
+  const w = load(WORLD_FULL, { storage: true });
+  w.dss.boot();
+  const W = w.ctx.R2.world;
+  W.start('deepseek', 2, { seed: 401 });
+  const aiId = W.activeLeaders().find((id) => id !== 'deepseek');
+  assert.ok(aiId);
+
+  const ai = load(AI_SCRIPTS, { storage: true });
+  ai.dss.boot();
+  const B = ai.ctx.R2.base;
+  const T = ai.ctx.R2.tech;
+  // 场景 setup：用真实 tech.loadState 注入 T5 工业项目节点、真实 base.addItems 给初始能量；不构造任何世界层捷径。
+  T.loadState({
+    version: 1,
+    culture: null,
+    leaderId: aiId,
+    completed: { east_t5_planetary_industry: true, west_t5_ultimate_engineering: true },
+    current: null,
+    selectedDataLevel: 1,
+    ships: [],
+  });
+  T.setPlayer(aiId);
+  assert.equal(T.isProjectUnlocked('ring_megastructure'), true);
+  assert.equal(T.getTier(), 5);
+  B.addItems('station_core', { energy_block: 10000 });
+  const comm = ai.dss.build.place('station_core', 'comm_station', 24, 16, { free: true, ignoreTech: true });
+  assert.equal(comm.ok, true, JSON.stringify(comm));
+  const energyInitial = B.networkCount('energy_block');
+  assert.ok(energyInitial >= 10000);
+
+  const win = {
+    R2: {
+      base: B,
+      tech: T,
+      aiBrain: { status: function () { return { day: ai.dss.time.day, inventory: B.networkInventory(), needs: {}, blockers: [] }; } },
+    },
+    dss: ai.dss,
+  };
+  const AIH = {
+    instances: {},
+    destroyed: [],
+    get: function (id) { return AIH.instances[id] || null; },
+    destroy: function (id) {
+      if (AIH.instances[id]) {
+        delete AIH.instances[id];
+        AIH.destroyed.push(id);
+      }
+    },
+  };
+  AIH.instances[aiId] = { leaderId: aiId, ready: true, win };
+  w.ctx.R2.ai = AIH;
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  assert.equal(W.leader(aiId).projects.industry, true);
+  assert.equal(W.leader(aiId).industry.active, false);
+  assert.equal(B.networkCount('metal'), 100, '开局真实金属 100');
+  assert.equal(B.networkCount('rare_metal'), 0);
+
+  // 第 30 天月市场：needs 留空也必须按 T5 工业包有效目标真实补足（不造假）。
+  w.dss.time.advance(30);
+  assert.equal(W.leader(aiId).industry.active, false, 'day30 日事件时仍缺料，月市场之后才补齐');
+  assert.equal(B.networkCount('metal'), 150);
+  assert.equal(B.networkCount('rare_metal'), 20);
+  assert.equal(B.networkCount('structure'), 20);
+  assert.equal(B.networkCount('electronics'), 15);
+  assert.ok(B.networkCount('energy_block') < energyInitial, '工业包采购必须消耗真实实例能量');
+  const buys = W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'buy');
+  assert.ok(buys.some((t) => t.itemId === 'metal' && t.qty === 50 && t.price === 2), '价格应为真实市场价');
+  assert.deepEqual(plain(W.resources(aiId)), plain(B.networkInventory()));
+
+  // 第 31 天：世界层用真实库存 payCost 启动工业项目（不是玩家路径）。
+  w.dss.time.advance(1);
+  assert.equal(W.leader(aiId).industry.active, true);
+  assert.equal(B.networkCount('metal'), 0, '真实 metal 已支付给工业项目');
+  assert.equal(B.networkCount('rare_metal'), 0);
+  assert.equal(W.industryProgress(aiId).startedDay, 31);
+
+  // 60 天后由世界层工业项目宣布真实 AI 工业胜利；此期间不靠抽象资源。
+  w.dss.time.advance(60);
+  const winState = W.winner();
+  assert.ok(winState);
+  assert.equal(winState.line, 'industry');
+  assert.equal(winState.leaderId, aiId);
+  assert.equal(W.industryProgress(aiId).doneDay, 90);
+  assert.equal(W.leader(aiId).eliminated, false);
+  assert.equal(w.logs.error.length, 0, '真实 AI 工业路径不应有错误日志');
 });

@@ -50,6 +50,7 @@ function makeFakeAi(leaderId, opts) {
   const blockStates = Object.assign({ station_core: 'open' }, o.blockStates || {});
   const needs = Object.assign({}, o.needs || {});
   const blockers = JSON.parse(JSON.stringify(o.blockers || []));
+  const capacity = Number.isFinite(o.capacity) ? o.capacity : Infinity;
   const removedShips = [];
   const removedBuildings = [];
   function invCopy() {
@@ -70,8 +71,19 @@ function makeFakeAi(leaderId, opts) {
       return true;
     },
     networkAdd: function (items) {
-      for (const k of Object.keys(items)) inventory[k] = (inventory[k] || 0) + (items[k] || 0);
-      return {};
+      const left = {};
+      for (const k of Object.keys(items)) {
+        const qty = items[k] || 0;
+        if (qty <= 0) continue;
+        if ((inventory[k] || 0) > 0) {
+          inventory[k] += qty;
+          continue;
+        }
+        const slotsUsed = Object.keys(inventory).filter(function (x) { return (inventory[x] || 0) > 0; }).length;
+        if (slotsUsed < capacity) inventory[k] = qty;
+        else left[k] = qty;
+      }
+      return left;
     },
   };
   const tech = {
@@ -169,6 +181,11 @@ function attachFakeAi(g, leaderId, opts) {
 
 function activeAiIds(W) {
   return W.activeLeaders().filter(function (id) { return id !== 'deepseek'; });
+}
+function replaceFakeState(inst, key, next) {
+  const target = inst.state[key];
+  for (const k of Object.keys(target)) delete target[k];
+  Object.assign(target, next);
 }
 
 test('8 领袖目录：文化/母港/图像标记 ID/独有与最终科技', () => {
@@ -711,6 +728,146 @@ test('AI 市场 surplus：只卖真实库存中超过 needs 目标的物资，�
 function cfgSellLimit(W) {
   return W.cfg.aiMarketSellLimit;
 }
+
+test('AI 工业采购：T5 解锁后按 industryCost 有效目标买足，waiting_market 优先且专用限额生效', () => {
+  const g = newGame('deepseek', 2, 916);
+  const { W, dss } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 10000 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    projects: { industry: true, exploration: false },
+    tier: 5,
+    needs: { rare_ore: 5, metal: 50, rare_metal: 5 },
+    blockers: [{ code: 'waiting_market', items: { rare_ore: 5 } }],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  assert.equal(W.leader(aiId).projects.industry, true);
+  dss.time.advance(30);
+  const inv = plain(W.resources(aiId));
+  assert.equal(inv.rare_ore, 5, 'waiting_market rare 目标应满足');
+  assert.equal(inv.metal, 150, 'metal 应取 max(needs 50, industryCost 150)');
+  assert.equal(inv.rare_metal, 20);
+  assert.equal(inv.structure, 20);
+  assert.equal(inv.electronics, 15);
+  assert.ok(inv.energy_block < 10000, '采购必须真实消耗实例能量');
+  assert.equal(W.leader(aiId).industry.active, false, '本周期只采购，不假称工业已启动');
+  const buys = W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'buy');
+  assert.equal(buys[0].itemId, 'rare_ore', 'waiting_market blockers items 必须第一优先');
+  assert.ok(buys.some((t) => t.itemId === 'metal' && t.qty === 150), '工业包项应使用 aiMarketIndustryBuyLimit=150 而非通用 10');
+  assert.equal(inv.metal, 150, '不超 industryCost 目标');
+  assert.deepEqual(plain(W.resources(aiId)), plain(inst.state.inventory));
+});
+
+test('AI 工业包不卖破预留；工业启动后撤销额外目标', () => {
+  const g = newGame('deepseek', 2, 917);
+  const { W, dss } = g;
+  const aiId = activeAiIds(W)[0];
+  const inst = attachFakeAi(g, aiId, {
+    inventory: { energy_block: 5, metal: 100, rare_metal: 20, structure: 20, electronics: 15 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    projects: { industry: true, exploration: false },
+    tier: 5,
+    needs: {},
+    blockers: [],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  dss.time.advance(30);
+  const held = plain(W.resources(aiId));
+  assert.equal(held.metal, 100, '工业包 metal 未达 150，不得按 needs 空目标卖出');
+  assert.equal(held.rare_metal, 20);
+  assert.equal(held.structure, 20);
+  assert.equal(held.electronics, 15);
+  assert.equal(W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'sell').length, 0);
+
+  // 工业项目启动后，额外工业目标撤销：按 needs 目标卖 surplus（通用 sellLimit）。
+  replaceFakeState(inst, 'inventory', { energy_block: 100, metal: 300, rare_metal: 30, structure: 30, electronics: 20 });
+  const start = W.startIndustryProject(aiId);
+  assert.equal(start.ok, true, JSON.stringify(start));
+  assert.equal(W.leader(aiId).industry.active, true);
+  replaceFakeState(inst, 'inventory', { energy_block: 100, metal: 150 });
+  replaceFakeState(inst, 'needs', { metal: 100 });
+  dss.time.advance(30);
+  const later = plain(W.resources(aiId));
+  assert.equal(later.metal, 140, '工业启动后不再保留 150 的额外目标，应卖 surplus 10');
+  assert.ok(W.marketHistory().some((t) => t.leaderId === aiId && t.side === 'sell' && t.itemId === 'metal'));
+});
+
+test('AI 未解锁 T5 工业时保持原通用限额；目标与卖出不被工业包改变', () => {
+  const g = newGame('deepseek', 2, 918);
+  const { W, dss } = g;
+  const aiId = activeAiIds(W)[0];
+  attachFakeAi(g, aiId, {
+    inventory: { energy_block: 1000 },
+    buildings: [
+      { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+      { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+    ],
+    projects: { industry: false, exploration: false },
+    tier: 4,
+    needs: { metal: 50 },
+    blockers: [],
+  });
+  assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+  dss.time.advance(30);
+  assert.equal(W.resources(aiId).metal, 10, '未解锁时仍使用通用 aiMarketBuyLimit=10');
+});
+
+test('AI 工业采购失败不造假：真实能量不足/真实容量不足时不买入', () => {
+  // 能量不足
+  {
+    const g = newGame('deepseek', 2, 919);
+    const { W, dss } = g;
+    const aiId = activeAiIds(W)[0];
+    const inst = attachFakeAi(g, aiId, {
+      inventory: { energy_block: 0 },
+      buildings: [
+        { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+        { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+      ],
+      projects: { industry: true, exploration: false },
+      tier: 5,
+      needs: { metal: 150, rare_metal: 20 },
+      blockers: [],
+    });
+    assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+    dss.time.advance(30);
+    assert.equal(W.resources(aiId).metal, undefined, '真实能量不足不得凭空买 metal');
+    assert.equal(W.resources(aiId).rare_metal, undefined);
+    assert.equal(W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'buy').length, 0);
+    assert.deepEqual(plain(W.resources(aiId)), plain(inst.state.inventory));
+  }
+  // 真实容量不足
+  {
+    const g = newGame('deepseek', 2, 920);
+    const { W, dss } = g;
+    const aiId = activeAiIds(W)[0];
+    const inst = attachFakeAi(g, aiId, {
+      inventory: { energy_block: 1000 },
+      capacity: 1,
+      buildings: [
+        { block: 'station_core', x: 20, y: 20, type: 'wormhole_core', built: true },
+        { block: 'station_core', x: 28, y: 14, type: 'comm_station', built: true },
+      ],
+      projects: { industry: true, exploration: false },
+      tier: 5,
+      needs: { metal: 150 },
+      blockers: [],
+    });
+    assert.equal(W.syncAI(aiId).results[aiId].ok, true);
+    dss.time.advance(30);
+    assert.equal(W.resources(aiId).metal, undefined, '真实容量不足时不得凭空入仓 metal');
+    assert.equal(W.resources(aiId).energy_block, 1000, '容量不足失败不得扣能量');
+    assert.equal(W.marketHistory().filter((t) => t.leaderId === aiId && t.side === 'buy').length, 0);
+    assert.deepEqual(plain(W.resources(aiId)), plain(inst.state.inventory));
+  }
+});
 
 test('AI 真实损失回写：终端/核心从实例真实移除并触发淘汰', () => {
   const g = newGame('deepseek', 2, 913);
