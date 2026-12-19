@@ -1379,7 +1379,11 @@
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
     if (!poi) return { ok: false, reason: 'no_poi' };
     if (!poiIsLandable(poi)) return { ok: false, reason: 'not_landable' };
-    if (poi.homeLeaderId && poi.homeLeaderId !== l.id) return { ok: false, reason: 'claimed' };
+    if (poi.homeLeaderId && poi.homeLeaderId !== l.id) {
+      const hc = poi.colonyId ? S.colonies[poi.colonyId] : null;
+      if (!hc || hc.owner) return { ok: false, reason: 'claimed' };
+      // 原母港已无主（核心被毁后的废殖民地）可被重新登陆
+    }
     if (poi.colonyId) {
       const existing = S.colonies[poi.colonyId];
       if (existing && existing.owner && existing.owner !== l.id) return { ok: false, reason: 'claimed' };
@@ -3193,7 +3197,10 @@
       if (l.colonies.length >= aiColonyCap(l)) break;
       const poi = S.pois[poiId];
       if (!poi || !poiIsLandable(poi)) continue;
-      if (poi.homeLeaderId && poi.homeLeaderId !== l.id) continue;
+      if (poi.homeLeaderId && poi.homeLeaderId !== l.id) {
+        const hc = poi.colonyId ? S.colonies[poi.colonyId] : null;
+        if (!hc || hc.owner) continue;
+      }
       if (poi.colonyId) {
         const existing = S.colonies[poi.colonyId];
         if (existing && existing.owner) continue;
@@ -3395,7 +3402,16 @@
     if (!dest) dest = aiCoreTarget(l);
     if (!dest) dest = aiExploreTarget(l);
     if (!dest) return;
-    if (dest !== l.ship.system) aiTryJump(l, dest);
+    if (dest !== l.ship.system) {
+      const path = aiPath(l, l.ship.system, dest);
+      if (!path || path.length < 2) {
+        // 战争目标/核心目标当前不可达：退回探索目标，避免 AI 舰船原地卡死
+        const alt = aiCoreTarget(l) || aiExploreTarget(l);
+        if (!alt || alt === l.ship.system) return;
+        dest = alt;
+      }
+      aiTryJump(l, dest);
+    }
   }
   function aiShipDestroyedTick(l) {
     if (l.ship.destroyed && l.ship.rebuildDay !== null && today() >= l.ship.rebuildDay) {
