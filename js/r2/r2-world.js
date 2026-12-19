@@ -3550,10 +3550,12 @@
     if (!l.ship.active || l.ship.jumping) return;
     aiResolveShipBattle(l);
     if (!l.ship.active || l.ship.jumping) return;
-    // 领袖性格决定胜利重心：工业倾向最高的 AI 不先抢数据库核心/存终端，
-    // 把真实 T5 工业线走到底；探索倾向的 AI 仍按原规则收集核心。
+    // 领袖性格决定胜利重心：工业/征服倾向最高的 AI 不先抢数据库核心/存终端，
+    // 分别把真实 T5 工业线/征服线走到底；探索倾向的 AI 仍按原规则收集核心。
     const industryFirst = !!(l.personality && l.personality.industry >= l.personality.explore && l.personality.industry >= l.personality.conquest);
-    if (!industryFirst) {
+    const conquestFirst = !!(l.personality && l.personality.conquest >= l.personality.explore && l.personality.conquest >= l.personality.industry);
+    const holdExploration = industryFirst || conquestFirst;
+    if (!holdExploration) {
       aiPickupCores(l);
       aiDepositHere(l);
     }
@@ -3572,7 +3574,7 @@
       }
       if (threat > 0 || cargo === 0 || l.personality.conquest >= 0.5) dest = target.systemId;
     }
-    if (!dest && cargo > 0 && !industryFirst) {
+    if (!dest && cargo > 0 && !holdExploration) {
       if (t) {
         if (t.systemId !== l.ship.system) dest = t.systemId;
         else if (!t.built) return; // 在终端星系等待建成
@@ -3586,7 +3588,7 @@
         if (dest === l.ship.system) return; // 等待终端资金/建成
       }
     }
-    if (!dest && !industryFirst) dest = aiCoreTarget(l);
+    if (!dest && !holdExploration) dest = aiCoreTarget(l);
     if (!dest) dest = aiExploreTarget(l);
     if (!dest) return;
     if (dest !== l.ship.system) {
