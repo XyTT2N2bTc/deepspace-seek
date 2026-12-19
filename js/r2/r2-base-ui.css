@@ -682,3 +682,22 @@
   white-space: normal;
   text-align: center;
 }
+/* 交付手绘地砖/建筑/舰船是透明底白墨线；地图内部必须垫用户画的深空底，避免白线在白纸上消失。 */
+#r2-root .r2-base .r2-base-mapview {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+#r2-root .r2-base .r2-base-mapview .r2-base-bld-label,
+#r2-root .r2-base .r2-base-mapview .r2-base-ghost-label,
+#r2-root .r2-base .r2-base-mapview .r2-base-mapempty {
+  color: #f2f2f2;
+}
+/* 建造卡里的建筑图同样是白墨透明底，给图标槽垫深空底，避免在纸面板上隐身。 */
+#r2-root .r2-base .r2-base-card-slot {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
