@@ -1,10 +1,10 @@
 /* R2：全屏地图场景 + 可收起展开的 UI 窗口。 */
-#r2-root .r2-base.r2fs-base {
+#s7h3n .htz.r2fs-base {
   display: block !important;
   padding: 0 !important;
   gap: 0 !important;
 }
-#r2-root .r2-base.r2fs-base .r2-base-main {
+#s7h3n .htz.r2fs-base .iainz {
   position: absolute !important;
   inset: 0 !important;
   display: block !important;
@@ -12,7 +12,7 @@
   height: auto !important;
   z-index: 1;
 }
-#r2-root .r2-base.r2fs-base .r2-base-mapwrap {
+#s7h3n .htz.r2fs-base .bjf {
   position: absolute !important;
   inset: 0 !important;
   width: auto !important;
@@ -24,14 +24,14 @@
   display: block !important;
   z-index: 1;
 }
-#r2-root .r2-base.r2fs-base .r2-base-mapview {
+#s7h3n .htz.r2fs-base .d3a6 {
   position: absolute !important;
   inset: 0 !important;
   width: auto !important;
   height: auto !important;
   z-index: 1;
 }
-#r2-root .r2-base.r2fs-base .r2-base-top {
+#s7h3n .htz.r2fs-base .uwi9 {
   position: absolute !important;
   top: 8px !important;
   left: 14px !important;
@@ -39,7 +39,7 @@
   width: auto !important;
   z-index: 30;
 }
-#r2-root .r2-base.r2fs-base .r2-base-maphead {
+#s7h3n .htz.r2fs-base .g34jt {
   position: absolute !important;
   top: 183px !important;
   left: 14px !important;
@@ -47,14 +47,14 @@
   width: auto !important;
   z-index: 20;
 }
-#r2-root .r2-base.r2fs-base .r2-base-mapstatus {
+#s7h3n .htz.r2fs-base .onork {
   position: absolute !important;
   left: 14px !important;
   right: 14px !important;
   bottom: 80px !important;
   z-index: 20;
 }
-#r2-root .r2-base.r2fs-base .r2-base-side {
+#s7h3n .htz.r2fs-base .unz {
   position: absolute !important;
   top: 183px !important;
   right: 14px !important;
@@ -64,7 +64,7 @@
   z-index: 25;
   display: flex !important;
 }
-#r2-root .r2-base.r2fs-base .r2-base-build {
+#s7h3n .htz.r2fs-base .fk2fm {
   position: absolute !important;
   left: 14px !important;
   right: 14px !important;
@@ -75,16 +75,16 @@
   z-index: 26;
   display: flex !important;
 }
-#r2-root .r2-base.r2fs-base.r2fs-side-open .r2-base-maphead { right: 384px !important; }
-#r2-root .r2-base.r2fs-base.r2fs-side-open .r2-base-build { right: 384px !important; }
-#r2-root .r2-base.r2fs-base.r2fs-hud-closed .r2-base-maphead { top: 8px !important; }
-#r2-root .r2-base.r2fs-base.r2fs-hud-closed .r2-base-side { top: 64px !important; max-height: calc(100vh - 160px) !important; }
-#r2-root .r2-base.r2fs-base .r2-base-top.r2fs-collapsed,
-#r2-root .r2-base.r2fs-base .r2-base-side.r2fs-collapsed,
-#r2-root .r2-base.r2fs-base .r2-base-build.r2fs-collapsed,
-#r2-root .r2-base.r2fs-base .r2-base-maphead.r2fs-collapsed,
-#r2-root .r2-base.r2fs-base .r2-base-mapstatus.r2fs-collapsed { display: none !important; }
-#r2-nav.r2fs-collapsed { display: none !important; }
+#s7h3n .htz.r2fs-base.r2fs-side-open .g34jt { right: 384px !important; }
+#s7h3n .htz.r2fs-base.r2fs-side-open .fk2fm { right: 384px !important; }
+#s7h3n .htz.r2fs-base.r2fs-hud-closed .g34jt { top: 8px !important; }
+#s7h3n .htz.r2fs-base.r2fs-hud-closed .unz { top: 64px !important; max-height: calc(100vh - 160px) !important; }
+#s7h3n .htz.r2fs-base .uwi9.r2fs-collapsed,
+#s7h3n .htz.r2fs-base .unz.r2fs-collapsed,
+#s7h3n .htz.r2fs-base .fk2fm.r2fs-collapsed,
+#s7h3n .htz.r2fs-base .g34jt.r2fs-collapsed,
+#s7h3n .htz.r2fs-base .onork.r2fs-collapsed { display: none !important; }
+#wxyo.r2fs-collapsed { display: none !important; }
 .r2fs-dock { position: fixed; left: 8px; top: 50%; transform: translateY(-50%); z-index: 70; display: flex; flex-direction: column; gap: 4px; }
 .r2fs-dock button { background: #fff; color: #111; border: 1px solid #111; padding: 5px 7px; font: 12px/1.15 "Microsoft YaHei", sans-serif; cursor: pointer; white-space: nowrap; }
 .r2fs-dock button[aria-expanded="true"] { background: #111; color: #fff; }

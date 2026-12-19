@@ -2,7 +2,7 @@
    框体/按钮/槽位/进度条/图标全部来自 r2.css 的 UI 类与 assets/r2 手绘 PNG。 */
 
 /* ————— 通用 ————— */
-.r2-admin {
+.x91gi {
   position: absolute;
   inset: 0;
   box-sizing: border-box;
@@ -15,7 +15,7 @@
   line-height: 1.5;
   overflow: hidden;
 }
-.r2-admin-head {
+.g11r {
   flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
@@ -23,23 +23,23 @@
   gap: 16px;
   min-height: 48px;
 }
-.r2-admin-heading {
+.mg3 {
   min-width: 0;
 }
-.r2-admin-title {
+.jlkj {
   margin: 0;
   font-size: 30px;
   font-weight: 600;
   letter-spacing: 3px;
   line-height: 1.15;
 }
-.r2-admin-sub {
+.fkv {
   margin-top: 2px;
   font-size: 15px;
   opacity: 0.78;
   line-height: 1.4;
 }
-.r2-admin-tools {
+.rs6 {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -47,37 +47,37 @@
   align-items: center;
   gap: 8px;
 }
-.r2-admin-tools .r2-btn {
+.rs6 .sm7ko {
   min-width: 96px;
   min-height: 42px;
   border-width: 12px;
   font-size: 18px;
 }
-.r2-admin-body {
+.x69 {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   gap: 14px;
 }
-.r2-admin-body-center {
+.n11v {
   align-items: center;
   justify-content: center;
 }
-.r2-admin-scroll {
+.mxy {
   overflow-y: auto;
   overflow-x: hidden;
   min-height: 0;
   padding-right: 4px;
 }
-.r2-admin-line {
+.x5kn {
   font-size: 17px;
   line-height: 1.75;
 }
-.r2-admin-notice-panel {
+.bf3 {
   max-width: 780px;
   padding: 18px 28px 22px;
 }
-.r2-admin-status {
+.x70b {
   flex: 0 0 auto;
   min-height: 24px;
   font-size: 16px;
@@ -85,98 +85,98 @@
   opacity: 0.85;
   white-space: pre-wrap;
 }
-.r2-admin-err {
+.so3 {
   font-weight: 700;
   opacity: 1;
 }
-.r2-admin-ok {
+.vji {
   font-weight: 600;
   opacity: 1;
 }
-.r2-admin-icon {
+.nd9e9 {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-.r2-admin .r2-slot {
+.x91gi .flov {
   flex: 0 0 auto;
   overflow: hidden;
 }
-.r2-admin .r2-bar {
+.x91gi .n321 {
   width: 100%;
   flex: 0 0 auto;
 }
-.r2-admin .r2-bar-fill {
+.x91gi .ftmkj {
   max-width: calc(100% - 8px);
 }
-.r2-admin .r2-panel-small {
+.x91gi .muhz3 {
   padding: 10px 14px;
 }
-.r2-admin .r2-panel {
+.x91gi .k0s {
   padding: 18px 22px;
 }
-.r2-admin input,
-.r2-admin select {
+.x91gi input,
+.x91gi select {
   font: inherit;
   color: inherit;
 }
 
 /* 缺纸回退：没有 bg/paper.png 时（已切 bg/base.png 或纯黑）用浅色文字，避免黑字黑底不可读 */
-#r2-root .r2-admin-dark {
+#s7h3n .h4vxp {
   background-color: #000;
 }
-#r2-root .r2-admin-dark .r2-admin {
+#s7h3n .h4vxp .x91gi {
   color: #eee;
 }
-#r2-root .r2-admin-dark .r2-admin .r2-panel,
-#r2-root .r2-admin-dark .r2-admin .r2-panel-small,
-#r2-root .r2-admin-dark .r2-admin .r2-tooltip {
+#s7h3n .h4vxp .x91gi .k0s,
+#s7h3n .h4vxp .x91gi .muhz3,
+#s7h3n .h4vxp .x91gi .uam {
   color: #eee;
   border-width: 0;
   padding: 8px 10px;
 }
-#r2-root .r2-admin-dark .r2-admin .r2-tab {
+#s7h3n .h4vxp .x91gi .gm26 {
   color: #eee;
 }
 
 /* ————— 科技树 ————— */
-.r2-tech {
+.c69 {
   gap: 8px;
 }
-.r2-tech-tabs {
+.c18r {
   flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
 }
-.r2-tech-tabgroup {
+.zdw {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
-.r2-tech-tablabel {
+.lw0 {
   font-size: 16px;
   opacity: 0.75;
   letter-spacing: 1px;
 }
-.r2-tech-tabs .r2-tab {
+.c18r .gm26 {
   min-width: 64px;
   min-height: 40px;
   border-width: 12px;
   padding: 0 8px;
   font-size: 17px;
 }
-.r2-tech-left {
+.ef1 {
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
-.r2-tech-grid {
+.je3ka {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -186,7 +186,7 @@
   align-content: start;
   padding-right: 4px;
 }
-.r2-tech-node {
+.tv93 {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -199,43 +199,43 @@
   cursor: pointer;
   min-width: 0;
 }
-.r2-tech-node .r2-slot,
-.r2-tech-node-icon {
+.tv93 .flov,
+.um1qm {
   width: 52px;
   height: 52px;
 }
-.r2-tech-node-main {
+.tg0k {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
-.r2-tech-node-name {
+.lo1 {
   font-size: 18px;
   line-height: 1.3;
   font-weight: 600;
 }
-.r2-tech-node-meta {
+.exb {
   font-size: 13px;
   opacity: 0.72;
   line-height: 1.4;
 }
-.r2-tech-node-state {
+.vyb5 {
   font-size: 14px;
   line-height: 1.4;
 }
-.r2-tech-node.state-unlocked .r2-tech-node-state {
+.tv93.state-unlocked .vyb5 {
   font-weight: 700;
 }
-.r2-tech-node.state-locked .r2-tech-node-state {
+.tv93.state-locked .vyb5 {
   opacity: 0.82;
 }
-.r2-tech-node.selected {
+.tv93.selected {
   transform: translateY(-2px);
   font-weight: 700;
 }
-.r2-tech-right {
+.lxw {
   flex: 0 0 36%;
   max-width: 580px;
   min-width: 360px;
@@ -243,7 +243,7 @@
   display: flex;
   flex-direction: column;
 }
-.r2-tech-right-scroll {
+.efr {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -252,85 +252,85 @@
   gap: 10px;
   padding-right: 4px;
 }
-.r2-tech-panel {
+.ez1th {
   flex: 0 0 auto;
 }
-.r2-tech-detail {
+.bvs {
   flex: 0 0 auto;
 }
-.r2-tech-h {
+.p19 {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 1px;
   line-height: 1.35;
   margin-bottom: 4px;
 }
-.r2-tech-subh {
+.c3g {
   font-size: 17px;
   margin-top: 10px;
   margin-bottom: 2px;
   opacity: 0.9;
 }
-.r2-tech-line {
+.ia0b {
   font-size: 15px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.r2-tech-strong {
+.hmq {
   font-weight: 700;
 }
-.r2-tech-row {
+.k17e {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
 }
-.r2-tech-actions {
+.jzmm {
   gap: 10px;
   margin-top: 12px;
 }
-.r2-tech-actions .r2-btn {
+.jzmm .sm7ko {
   min-width: 112px;
   min-height: 40px;
   border-width: 12px;
   font-size: 18px;
 }
-.r2-tech-actions .r2-bar {
+.jzmm .n321 {
   flex: 1 1 140px;
 }
-.r2-tech-detail-head {
+.mqvs {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-bottom: 6px;
 }
-.r2-tech-detail-icon {
+.sdc {
   width: 68px;
   height: 68px;
 }
-.r2-tech-detail-title {
+.xhn {
   min-width: 0;
 }
-.r2-tech-list {
+.pvp {
   margin: 0;
   padding-left: 22px;
 }
-.r2-tech-list li {
+.pvp li {
   font-size: 15px;
   line-height: 1.65;
 }
-.r2-tech-stockrow {
+.s20ka {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 30px;
 }
-.r2-tech-stockicon {
+.imu9 {
   width: 30px !important;
   height: 30px !important;
 }
-.r2-tech-panel .r2-tab {
+.ez1th .gm26 {
   min-width: 56px;
   min-height: 36px;
   border-width: 10px;
@@ -339,93 +339,93 @@
 }
 
 /* ————— 船坞 ————— */
-.r2-ship {
+.cuww6 {
   gap: 8px;
 }
-.r2-ship-left {
+.bqw {
   flex: 1 1 46%;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.r2-ship-right {
+.z84u {
   flex: 1 1 54%;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.r2-ship-panel,
-.r2-ship-design {
+.g5wnx,
+.evu2 {
   flex: 0 0 auto;
 }
-.r2-ship-h {
+.i3qs {
   font-size: 20px;
   font-weight: 700;
   letter-spacing: 1px;
   line-height: 1.35;
   margin-bottom: 4px;
 }
-.r2-ship-subh {
+.r31 {
   font-size: 17px;
   margin-top: 10px;
 }
-.r2-ship-line {
+.e2ey6 {
   font-size: 15px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
-.r2-ship-strong {
+.vj7 {
   font-weight: 700;
 }
-.r2-ship-meta {
+.fof {
   font-size: 14px;
   opacity: 0.78;
 }
-.r2-ship-row {
+.htj {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
 }
-.r2-ship-row .r2-btn {
+.htj .sm7ko {
   min-width: 110px;
   min-height: 40px;
   border-width: 12px;
   font-size: 18px;
 }
-.r2-ship-yardcard {
+.z8v {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 8px 0;
   padding: 4px 0;
 }
-.r2-ship-yardcard.selected {
+.z8v.selected {
   font-weight: 600;
 }
-.r2-ship-yardhead {
+.o19d3 {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
 }
-.r2-ship-hullhead {
+.dr8 {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-bottom: 4px;
 }
-.r2-ship-hull-icon {
+.d6zi {
   width: 84px;
   height: 84px;
 }
-.r2-ship-hulltitle {
+.sjekk {
   min-width: 0;
 }
-.r2-ship-slotrow {
+.waonr {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -433,52 +433,52 @@
   margin: 4px 0;
   min-height: 34px;
 }
-.r2-ship-slotlabel {
+.ms34 {
   min-width: 48px;
   font-weight: 600;
   font-size: 16px;
 }
-.r2-ship-select {
+.a9udv {
   min-width: 180px;
   max-width: 60%;
   font-size: 16px;
 }
-.r2-ship-modicon {
+.b5s1 {
   width: 34px !important;
   height: 34px !important;
 }
-.r2-ship-costs {
+.cer {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 14px;
   margin-top: 4px;
 }
-.r2-ship-costcell {
+.rm7yp {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.r2-ship-costcell.missing {
+.rm7yp.missing {
   font-weight: 700;
 }
-.r2-ship-costicon {
+.dhf {
   width: 36px !important;
   height: 36px !important;
 }
-.r2-ship-blockers {
+.shp30 {
   margin: 4px 0 6px;
   padding-left: 22px;
 }
-.r2-ship-blockers li {
+.shp30 li {
   font-size: 15px;
   line-height: 1.6;
 }
-.r2-ship-hullgrid {
+.q5dc1 {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 8px;
 }
-.r2-ship-hullcard {
+.gpeo9 {
   display: block;
   width: 100%;
   margin: 0;
@@ -489,135 +489,135 @@
   cursor: pointer;
   min-width: 0;
 }
-.r2-ship-hullcard.selected {
+.gpeo9.selected {
   transform: translateY(-2px);
   font-weight: 700;
 }
-.r2-ship-hullcard.locked {
+.gpeo9.locked {
   opacity: 0.88;
 }
-.r2-ship-hullcard-img {
+.djg {
   width: 96px !important;
   height: 96px !important;
   margin-bottom: 4px;
 }
-.r2-ship-modgrid {
+.kjh {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
   gap: 8px;
 }
-.r2-ship-modcard {
+.f5q7 {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   min-width: 0;
 }
-.r2-ship-modcard.locked {
+.f5q7.locked {
   opacity: 0.85;
 }
-.r2-ship-modcard-img {
+.jtpf {
   width: 44px !important;
   height: 44px !important;
 }
-.r2-ship-modmain {
+.u9u {
   flex: 1 1 auto;
   min-width: 0;
 }
-.r2-ship-left::-webkit-scrollbar,
-.r2-ship-right::-webkit-scrollbar,
-.r2-tech-grid::-webkit-scrollbar,
-.r2-tech-right-scroll::-webkit-scrollbar,
-.r2-admin-scroll::-webkit-scrollbar {
+.bqw::-webkit-scrollbar,
+.z84u::-webkit-scrollbar,
+.je3ka::-webkit-scrollbar,
+.efr::-webkit-scrollbar,
+.mxy::-webkit-scrollbar {
   width: 10px;
 }
 
 /* ————— 通讯外交 ————— */
-.r2-diplo-content,
-.r2-market-content,
-.r2-terminal-content {
+.lmgj,
+.am3,
+.pewr {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
-.r2-diplo-panel,
-.r2-market-panel,
-.r2-terminal-panel {
+.bv9,
+.vu5e,
+.nzqd4 {
   flex: 0 0 auto;
 }
-.r2-diplo-h,
-.r2-market-h,
-.r2-terminal-h {
+.icefo,
+.kv8,
+.v6i {
   font-size: 21px;
   font-weight: 700;
   letter-spacing: 1px;
   line-height: 1.35;
   margin-bottom: 4px;
 }
-.r2-diplo-line,
-.r2-market-line,
-.r2-terminal-line {
+.fwhi,
+.s3r6,
+.g9e4 {
   font-size: 15px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.r2-diplo-strong,
-.r2-market-strong,
-.r2-terminal-strong {
+.rog9q,
+.vlvsw,
+.brc8 {
   font-weight: 700;
 }
-.r2-diplo-proposal {
+.trk3d {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 4px 0;
 }
-.r2-diplo-proposal .r2-btn,
-.r2-diplo-actions .r2-btn {
+.trk3d .sm7ko,
+.jjbj0 .sm7ko {
   min-width: 96px;
   min-height: 38px;
   border-width: 12px;
   font-size: 17px;
 }
-.r2-diplo-card {
+.aev {
   display: flex;
   gap: 14px;
   margin: 8px 0;
   align-items: flex-start;
 }
-.r2-diplo-card-left {
+.kb002 {
   flex: 0 0 120px;
   min-height: 150px;
 }
-.r2-diplo-portrait {
+.p4d {
   display: block;
   width: 120px;
   height: 160px;
   object-fit: contain;
   object-position: top center;
 }
-.r2-diplo-card-right {
+.ogh0 {
   flex: 1 1 auto;
   min-width: 0;
 }
-.r2-diplo-name {
+.x86qa {
   font-size: 21px;
   font-weight: 700;
   line-height: 1.3;
 }
-.r2-diplo-meta {
+.klj {
   font-size: 14px;
   opacity: 0.78;
   line-height: 1.5;
 }
-.r2-diplo-rel {
+.ojaz2 {
   font-size: 17px;
   font-weight: 700;
   line-height: 1.5;
 }
-.r2-diplo-actions {
+.jjbj0 {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -625,38 +625,38 @@
 }
 
 /* ————— 贸易市场 ————— */
-.r2-market-row {
+.t02 {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 6px 0;
   flex-wrap: wrap;
 }
-.r2-market-icon {
+.ywj0 {
   width: 52px !important;
   height: 52px !important;
 }
-.r2-market-main {
+.e2hr {
   flex: 1 1 320px;
   min-width: 0;
 }
-.r2-market-name {
+.ihy {
   font-size: 17px;
   font-weight: 600;
   line-height: 1.45;
 }
-.r2-market-controls {
+.iko {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.r2-market-qty {
+.tln {
   width: 76px;
   font-size: 16px;
 }
-.r2-market-controls .r2-btn {
+.iko .sm7ko {
   min-width: 84px;
   min-height: 38px;
   border-width: 12px;
@@ -664,50 +664,50 @@
 }
 
 /* ————— 数据库终端 ————— */
-.r2-terminal-row {
+.sxl {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 6px;
 }
-.r2-terminal-row .r2-btn {
+.sxl .sm7ko {
   min-width: 130px;
   min-height: 38px;
   border-width: 12px;
   font-size: 17px;
 }
-.r2-terminal-core {
+.xry1u {
   display: flex;
   align-items: flex-start;
   gap: 10px;
   margin: 6px 0;
 }
-.r2-terminal-coreicon {
+.fxbjj {
   width: 48px !important;
   height: 48px !important;
 }
-.r2-terminal-coremain {
+.osm7 {
   flex: 1 1 auto;
   min-width: 0;
 }
 
 /* 窄一些的窗口：右栏收窄，避免标题和按钮换行太碎 */
 @media (max-width: 1500px) {
-  .r2-admin {
+  .x91gi {
     padding-left: 16px;
     padding-right: 16px;
   }
-  .r2-tech-right {
+  .lxw {
     flex-basis: 40%;
     min-width: 320px;
   }
-  .r2-tech-grid {
+  .je3ka {
     grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   }
 }
 /* 用户手绘的船体/核心/建筑图标是透明底白墨，技科/船坞/终端的浅色槽位需要深空底才能看见；不透明图标不受影响。 */
-#r2-root .r2-admin-icon {
+#s7h3n .nd9e9 {
   background-image: url("../../assets/r2/bg/base.png");
   background-size: cover;
   background-position: center;

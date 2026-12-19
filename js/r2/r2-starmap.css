@@ -1,7 +1,7 @@
 /* R2 星图界面：只做布局、定位、旋转、缩放、透明度；所有美术来自 assets/r2/ 下用户手绘的 PNG。
    不画背景、图标、框体、渐变、阴影、圆角或线段。由 r2-starmap-ui.js 在未链接时自动追加。 */
 
-#r2-root .r2-starmap {
+#s7h3n .u9x5r {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -9,17 +9,17 @@
 }
 
 /* —— 地图视口 —— */
-#r2-root .r2-starmap-viewport {
+#s7h3n .ain4k {
   position: absolute;
   inset: 0;
   overflow: hidden;
   cursor: grab;
   touch-action: none;
 }
-#r2-root .r2-starmap-viewport.dragging {
+#s7h3n .ain4k.dragging {
   cursor: grabbing;
 }
-#r2-root .r2-starmap-world {
+#s7h3n .cig5 {
   position: absolute;
   left: 0;
   top: 0;
@@ -29,19 +29,19 @@
 }
 
 /* 航道：图片本身是手绘虚线，这里只做定位与旋转 */
-#r2-root .r2-starmap-lane {
+#s7h3n .z2za {
   position: absolute;
   z-index: 1;
   object-fit: fill;
   pointer-events: none;
   opacity: 0.9;
 }
-#r2-root .r2-starmap-lane.blocked {
+#s7h3n .z2za.blocked {
   opacity: 0.3;
 }
 
 /* —— 星系节点 —— */
-#r2-root .r2-starmap-node {
+#s7h3n .nyi7l {
   position: absolute;
   z-index: 4;
   transform: translate(-50%, -50%);
@@ -60,28 +60,28 @@
   -webkit-user-select: none;
   user-select: none;
 }
-#r2-root .r2-starmap-node-icon {
+#s7h3n .w1kqd {
   position: relative;
   display: block;
   width: 64px;
   height: 64px;
   transition: transform 0.12s ease;
 }
-#r2-root .r2-starmap-node.is-home .r2-starmap-node-icon {
+#s7h3n .nyi7l.is-home .w1kqd {
   width: 80px;
   height: 80px;
 }
-#r2-root .r2-starmap-node-art {
+#s7h3n .qii5 {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-#r2-root .r2-starmap-node:hover .r2-starmap-node-icon,
-#r2-root .r2-starmap-node.selected .r2-starmap-node-icon {
+#s7h3n .nyi7l:hover .w1kqd,
+#s7h3n .nyi7l.selected .w1kqd {
   transform: scale(1.08);
 }
-#r2-root .r2-starmap-sel-ring {
+#s7h3n .dp3n {
   position: absolute;
   left: -16%;
   top: -16%;
@@ -90,34 +90,34 @@
   object-fit: contain;
   pointer-events: none;
 }
-#r2-root .r2-starmap-node-label {
+#s7h3n .vsf {
   font-size: 18px;
   line-height: 1.1;
   text-align: center;
   white-space: nowrap;
 }
-#r2-root .r2-starmap-node-sub {
+#s7h3n .uvk {
   font-size: 13px;
   line-height: 1.15;
   text-align: center;
   white-space: nowrap;
   opacity: 0.78;
 }
-#r2-root .r2-starmap-node.unvisited .r2-starmap-node-icon {
+#s7h3n .nyi7l.unvisited .w1kqd {
   opacity: 0.5;
 }
-#r2-root .r2-starmap-node.unvisited .r2-starmap-node-label {
+#s7h3n .nyi7l.unvisited .vsf {
   opacity: 0.72;
 }
-#r2-root .r2-starmap-node.selected .r2-starmap-node-label {
+#s7h3n .nyi7l.selected .vsf {
   font-weight: bold;
 }
-#r2-root .r2-starmap-node.is-current .r2-starmap-node-label {
+#s7h3n .nyi7l.is-current .vsf {
   font-weight: bold;
 }
 
 /* —— POI 标记 —— */
-#r2-root .r2-starmap-poi {
+#s7h3n .fll {
   position: absolute;
   z-index: 3;
   transform: translate(-50%, -50%);
@@ -135,24 +135,24 @@
   -webkit-user-select: none;
   user-select: none;
 }
-#r2-root .r2-starmap-poi-icon-wrap {
+#s7h3n .cz4n5 {
   position: relative;
   display: block;
   width: 34px;
   height: 34px;
   transition: transform 0.12s ease;
 }
-#r2-root .r2-starmap-poi:hover .r2-starmap-poi-icon-wrap,
-#r2-root .r2-starmap-poi.selected .r2-starmap-poi-icon-wrap {
+#s7h3n .fll:hover .cz4n5,
+#s7h3n .fll.selected .cz4n5 {
   transform: scale(1.12);
 }
-#r2-root .r2-starmap-poi-icon {
+#s7h3n .f3r {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
 }
-#r2-root .r2-starmap-poi-ring {
+#s7h3n .ko6o7 {
   position: absolute;
   left: -18%;
   top: -18%;
@@ -161,7 +161,7 @@
   object-fit: contain;
   pointer-events: none;
 }
-#r2-root .r2-starmap-poi-label {
+#s7h3n .qfs {
   max-width: 88px;
   font-size: 12px;
   line-height: 1.1;
@@ -170,12 +170,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#r2-root .r2-starmap-poi.selected .r2-starmap-poi-label {
+#s7h3n .fll.selected .qfs {
   font-weight: bold;
 }
 
 /* —— 己方舰船与领袖标记 —— */
-#r2-root .r2-starmap-ship {
+#s7h3n .mer0 {
   position: absolute;
   z-index: 7;
   transform: translate(-50%, -50%);
@@ -186,18 +186,18 @@
   color: #fff;
   pointer-events: none;
 }
-#r2-root .r2-starmap-ship-art {
+#s7h3n .gukk {
   display: block;
   width: 46px;
   height: 46px;
   object-fit: contain;
 }
-#r2-root .r2-starmap-ship-label {
+#s7h3n .obbnv {
   font-size: 13px;
   line-height: 1.1;
   white-space: nowrap;
 }
-#r2-root .r2-starmap-leader-mark {
+#s7h3n .g3m8z {
   position: absolute;
   z-index: 6;
   transform: translate(-50%, -50%);
@@ -208,20 +208,20 @@
   color: #fff;
   pointer-events: none;
 }
-#r2-root .r2-starmap-leader-art {
+#s7h3n .dqoso {
   display: block;
   height: 56px;
   max-width: 60px;
   object-fit: contain;
 }
-#r2-root .r2-starmap-leader-name {
+#s7h3n .c8mdt {
   font-size: 12px;
   line-height: 1.1;
   white-space: nowrap;
 }
 
 /* —— 顶栏 —— */
-#r2-root .r2-starmap-top {
+#s7h3n .fimxo {
   position: absolute;
   left: 24px;
   right: 24px;
@@ -233,46 +233,46 @@
   gap: 16px;
   pointer-events: none;
 }
-#r2-root .r2-starmap-top > * {
+#s7h3n .fimxo > * {
   pointer-events: auto;
 }
-#r2-root .r2-starmap-titlebox {
+#s7h3n .zfyi {
   display: flex;
   align-items: baseline;
   gap: 4px;
   white-space: nowrap;
 }
-#r2-root .r2-starmap-title {
+#s7h3n .ypl66 {
   font-size: 30px;
   letter-spacing: 4px;
 }
-#r2-root .r2-starmap-title-sub {
+#s7h3n .vog {
   font-size: 16px;
   opacity: 0.82;
 }
-#r2-root .r2-starmap-controls {
+#s7h3n .w10m9 {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-#r2-root .r2-btn.r2-starmap-btn {
+#s7h3n .sm7ko.s5cyi {
   min-width: 92px;
   min-height: 48px;
   padding: 0 10px;
   font-size: 18px;
 }
-#r2-root .r2-btn.r2-starmap-btn.r2-starmap-btn-sm {
+#s7h3n .sm7ko.s5cyi.qtsok {
   min-width: 72px;
   font-size: 16px;
   padding: 0 6px;
 }
-#r2-root .r2-btn.r2-starmap-btn:disabled {
+#s7h3n .sm7ko.s5cyi:disabled {
   opacity: 0.45;
   cursor: default;
 }
 
 /* —— 左侧舰船 HUD —— */
-#r2-root .r2-starmap-hud {
+#s7h3n .x6zh4 {
   position: absolute;
   left: 24px;
   top: 96px;
@@ -282,65 +282,65 @@
   overflow-y: auto;
   box-sizing: border-box;
 }
-#r2-root .r2-starmap-hud-head {
+#s7h3n .f6bh {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-#r2-root .r2-starmap-portrait {
+#s7h3n .rotz8 {
   flex: 0 0 auto;
   height: 76px;
   width: 58px;
   object-fit: contain;
 }
-#r2-root .r2-starmap-hud-id {
+#s7h3n .ivf6 {
   min-width: 0;
 }
-#r2-root .r2-starmap-hud-name {
+#s7h3n .fg4x {
   font-size: 22px;
   line-height: 1.15;
 }
-#r2-root .r2-starmap-hud-sub {
+#s7h3n .gpt {
   font-size: 14px;
   line-height: 1.25;
   opacity: 0.8;
 }
-#r2-root .r2-starmap-h3 {
+#s7h3n .zbg {
   margin-top: 10px;
   margin-bottom: 2px;
   font-size: 18px;
   line-height: 1.2;
 }
-#r2-root .r2-starmap-text {
+#s7h3n .n66 {
   font-size: 16px;
   line-height: 1.35;
 }
-#r2-root .r2-starmap-muted {
+#s7h3n .kn9lr {
   font-size: 14px;
   line-height: 1.35;
   opacity: 0.72;
 }
-#r2-root .r2-starmap-error {
+#s7h3n .l392 {
   font-weight: bold;
 }
-#r2-root .r2-starmap-actions {
+#s7h3n .f0q {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
-#r2-root .r2-starmap-msg {
+#s7h3n .hob {
   margin-top: 6px;
   min-height: 20px;
   font-size: 15px;
   line-height: 1.35;
 }
-#r2-root .r2-starmap-leaders {
+#s7h3n .kodb2 {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
 }
-#r2-root .r2-starmap-leader-chip {
+#s7h3n .seylo {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -353,14 +353,14 @@
   font-size: 15px;
   cursor: pointer;
 }
-#r2-root .r2-starmap-leader-chip-art {
+#s7h3n .vh9a {
   height: 36px;
   width: 28px;
   object-fit: contain;
 }
 
 /* —— 右侧信息面板 —— */
-#r2-root .r2-starmap-side {
+#s7h3n .oc8 {
   position: absolute;
   right: 24px;
   top: 96px;
@@ -370,23 +370,23 @@
   overflow-y: auto;
   box-sizing: border-box;
 }
-#r2-root .r2-starmap-h2 {
+#s7h3n .x2dm {
   margin-bottom: 4px;
   font-size: 24px;
   line-height: 1.15;
 }
-#r2-root .r2-starmap-tags {
+#s7h3n .pwqu5 {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
   margin: 2px 0 6px;
 }
-#r2-root .r2-starmap-tag {
+#s7h3n .fyne4 {
   font-size: 14px;
   font-weight: bold;
   line-height: 1.25;
 }
-#r2-root .r2-starmap-poirow {
+#s7h3n .qsrjf {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -402,44 +402,44 @@
   text-align: left;
   cursor: pointer;
 }
-#r2-root .r2-starmap-poirow.selected {
+#s7h3n .qsrjf.selected {
   font-weight: bold;
 }
-#r2-root .r2-starmap-poirow-icon {
+#s7h3n .lz16 {
   flex: 0 0 auto;
   width: 38px;
   height: 38px;
   object-fit: contain;
 }
-#r2-root .r2-starmap-poirow-main {
+#s7h3n .ljb5 {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-#r2-root .r2-starmap-poirow-name {
+#s7h3n .noej {
   font-size: 16px;
   line-height: 1.15;
 }
-#r2-root .r2-starmap-poirow-sub {
+#s7h3n .a599n {
   font-size: 13px;
   line-height: 1.25;
   opacity: 0.78;
 }
-#r2-root .r2-starmap-poidetail {
+#s7h3n .jxe {
   margin-bottom: 10px;
 }
-#r2-root .r2-starmap-poihead {
+#s7h3n .ggy {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-#r2-root .r2-starmap-poi-big {
+#s7h3n .ukd {
   flex: 0 0 auto;
   width: 64px;
   height: 64px;
   object-fit: contain;
 }
-#r2-root .r2-starmap-side-actions {
+#s7h3n .ghts {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -448,7 +448,7 @@
 }
 
 /* —— 图例 —— */
-#r2-root .r2-starmap-legend {
+#s7h3n .cjn7 {
   position: absolute;
   left: 24px;
   bottom: 86px;
@@ -461,19 +461,19 @@
   font-size: 13px;
   pointer-events: none;
 }
-#r2-root .r2-starmap-legend-item {
+#s7h3n .xix6 {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-#r2-root .r2-starmap-legend-art {
+#s7h3n .ma6d {
   width: 26px;
   height: 26px;
   object-fit: contain;
 }
 
 /* —— 未开局 / 无世界 —— */
-#r2-root .r2-starmap-empty {
+#s7h3n .helsn {
   position: absolute;
   inset: 0;
   z-index: 30;
@@ -483,17 +483,17 @@
   box-sizing: border-box;
   padding: 80px 10vw;
 }
-#r2-root .r2-starmap-empty-panel {
+#s7h3n .wa8z {
   width: 100%;
   max-width: 760px;
   text-align: center;
 }
-#r2-root .r2-starmap-empty-title {
+#s7h3n .bvmo {
   margin-bottom: 10px;
   font-size: 30px;
   line-height: 1.2;
 }
-#r2-root .r2-starmap-empty-text {
+#s7h3n .wc3c {
   margin-bottom: 14px;
   font-size: 18px;
   line-height: 1.5;
@@ -501,16 +501,16 @@
 
 /* —— 窄屏适配（设计基准 1920×1080） —— */
 @media (max-width: 1500px) {
-  #r2-root .r2-starmap-hud { width: 316px; }
-  #r2-root .r2-starmap-side { width: 366px; }
-  #r2-root .r2-starmap-node-label { font-size: 16px; }
+  #s7h3n .x6zh4 { width: 316px; }
+  #s7h3n .oc8 { width: 366px; }
+  #s7h3n .vsf { font-size: 16px; }
 }
 @media (max-width: 1200px) {
-  #r2-root .r2-starmap-hud { width: 282px; }
-  #r2-root .r2-starmap-side { width: 322px; }
-  #r2-root .r2-starmap-h3 { font-size: 16px; }
-  #r2-root .r2-starmap-text { font-size: 14px; }
-  #r2-root .r2-starmap-node { width: 130px; }
-  #r2-root .r2-starmap-node-label { font-size: 14px; }
-  #r2-root .r2-starmap-legend { display: none; }
+  #s7h3n .x6zh4 { width: 282px; }
+  #s7h3n .oc8 { width: 322px; }
+  #s7h3n .zbg { font-size: 16px; }
+  #s7h3n .n66 { font-size: 14px; }
+  #s7h3n .nyi7l { width: 130px; }
+  #s7h3n .vsf { font-size: 14px; }
+  #s7h3n .cjn7 { display: none; }
 }

@@ -1,5 +1,5 @@
 /* R2 UI 布局与手绘图片框体。这里只做布局、定位、缩放；所有美术都来自 assets/r2/ 下用户手绘的 PNG。 */
-#r2-root {
+#s7h3n {
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -9,7 +9,7 @@
   -webkit-user-select: none;
   user-select: none;
 }
-#r2-root .r2-screen {
+#s7h3n .l7649 {
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -17,7 +17,7 @@
   background-size: cover;
   background-repeat: no-repeat;
 }
-#r2-root .r2-nav {
+#s7h3n .wxyo {
   position: absolute;
   left: 50%;
   bottom: 16px;
@@ -27,10 +27,10 @@
   gap: 8px;
   z-index: 20;
 }
-#r2-root .r2-nav[hidden] {
+#s7h3n .wxyo[hidden] {
   display: none;
 }
-#r2-root .r2-panel {
+#s7h3n .k0s {
   box-sizing: border-box;
   border: 32px solid transparent;
   border-image-source: url("../../assets/r2/ui/panel.png");
@@ -40,7 +40,7 @@
   padding: 24px;
   color: #111;
 }
-#r2-root .r2-panel-small {
+#s7h3n .muhz3 {
   box-sizing: border-box;
   border: 20px solid transparent;
   border-image-source: url("../../assets/r2/ui/panel_small.png");
@@ -50,8 +50,8 @@
   padding: 12px;
   color: #111;
 }
-#r2-root .r2-btn,
-#r2-root .r2-tab {
+#s7h3n .sm7ko,
+#s7h3n .gm26 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -67,33 +67,33 @@
   cursor: pointer;
   white-space: nowrap;
 }
-#r2-root .r2-btn {
+#s7h3n .sm7ko {
   min-width: 144px;
   min-height: 48px;
   padding: 0 16px;
   font-size: 21px;
 }
-#r2-root .r2-btn:hover {
+#s7h3n .sm7ko:hover {
   border-image-source: url("../../assets/r2/ui/button_hover.png");
 }
-#r2-root .r2-btn:active,
-#r2-root .r2-btn.selected {
+#s7h3n .sm7ko:active,
+#s7h3n .sm7ko.selected {
   border-image-source: url("../../assets/r2/ui/button_pressed.png");
 }
-#r2-root .r2-tab {
+#s7h3n .gm26 {
   min-width: 104px;
   min-height: 48px;
   padding: 0 12px;
   font-size: 20px;
   border-image-source: url("../../assets/r2/ui/tab.png");
 }
-#r2-root .r2-tab.active {
+#s7h3n .gm26.active {
   border-image-source: url("../../assets/r2/ui/tab_active.png");
 }
-#r2-root .r2-tab:hover {
+#s7h3n .gm26:hover {
   border-image-source: url("../../assets/r2/ui/tab_active.png");
 }
-#r2-root .r2-slot {
+#s7h3n .flov {
   display: inline-block;
   width: 64px;
   height: 64px;
@@ -102,12 +102,12 @@
   background-repeat: no-repeat;
   box-sizing: border-box;
 }
-#r2-root .r2-icon-frame {
+#s7h3n .r551d {
   background-image: url("../../assets/r2/ui/icon_frame.png");
   background-size: 100% 100%;
   background-repeat: no-repeat;
 }
-#r2-root .r2-bar {
+#s7h3n .n321 {
   position: relative;
   width: 256px;
   height: 24px;
@@ -115,7 +115,7 @@
   background-size: 100% 100%;
   background-repeat: no-repeat;
 }
-#r2-root .r2-bar-fill {
+#s7h3n .ftmkj {
   position: absolute;
   left: 4px;
   top: 4px;
@@ -126,7 +126,7 @@
   background-repeat: no-repeat;
   background-position: left center;
 }
-#r2-root .r2-tooltip {
+#s7h3n .uam {
   box-sizing: border-box;
   border: 20px solid transparent;
   border-image-source: url("../../assets/r2/ui/tooltip.png");
@@ -136,21 +136,21 @@
   padding: 10px;
   color: #111;
 }
-#r2-root .r2-hidden {
+#s7h3n .pqh {
   display: none !important;
 }
-#r2-root .r2-fill {
+#s7h3n .h7r {
   position: absolute;
   inset: 0;
 }
-#r2-root .r2-title {
+#s7h3n .gms0 {
   font-size: 28px;
   letter-spacing: 2px;
 }
-#r2-root .r2-muted {
+#s7h3n .i29 {
   opacity: 0.72;
 }
-#r2-root .r2-gameover {
+#s7h3n .qci9t {
   position: absolute;
   inset: 0;
   z-index: 100;
@@ -161,7 +161,7 @@
   background-size: cover;
   background-repeat: no-repeat;
 }
-#r2-root .r2-gameover-card {
+#s7h3n .d2tz {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -169,32 +169,32 @@
   max-width: 80vw;
   text-align: center;
 }
-#r2-root .r2-gameover-title {
+#s7h3n .amd2 {
   font-size: 46px;
   letter-spacing: 4px;
 }
-#r2-root .r2-gameover-line {
+#s7h3n .si5 {
   font-size: 24px;
 }
-#r2-root .r2-gameover-hint {
+#s7h3n .y17 {
   font-size: 18px;
   opacity: 0.82;
 }
-#r2-root .r2-gameover-actions {
+#s7h3n .eu7 {
   display: flex;
   gap: 12px;
   justify-content: center;
   flex-wrap: wrap;
 }
-#r2-root .r2-ink {
+#s7h3n .fecvw {
   color: #111;
 }
-#r2-root .r2-paper {
+#s7h3n .idx {
   color: #111;
 }
 
 /* 领袖选择 */
-.r2-leader {
+.rxde0 {
   position: absolute;
   inset: 0;
   display: flex;
@@ -207,26 +207,26 @@
   background-repeat: no-repeat;
   overflow: hidden;
 }
-.r2-leader-logo {
+.m4j0x {
   height: 13vh;
   max-width: 58vw;
   object-fit: contain;
   flex: 0 0 auto;
 }
-.r2-leader-title-fallback {
+.kgn {
   font-size: 64px;
   letter-spacing: 18px;
   line-height: 1.1;
   text-align: center;
   flex: 0 0 auto;
 }
-.r2-leader-logo.r2-hidden + .r2-leader-title-fallback {
+.m4j0x.pqh + .kgn {
   display: block;
 }
-.r2-leader-title-fallback.r2-hidden {
+.kgn.pqh {
   display: none;
 }
-.r2-leader-grid {
+.xh3f {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 1.2vw 1.8vw;
@@ -236,7 +236,7 @@
   justify-items: center;
   min-height: 0;
 }
-.r2-leader-card {
+.ls7 {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -249,25 +249,25 @@
   cursor: pointer;
   min-width: 0;
 }
-.r2-leader-portrait {
+.za7 {
   height: 25vh;
   max-width: 100%;
   object-fit: contain;
   transition: transform 0.12s ease;
 }
-.r2-leader-card:hover .r2-leader-portrait,
-.r2-leader-card.selected .r2-leader-portrait {
+.ls7:hover .za7,
+.ls7.selected .za7 {
   transform: scale(1.055);
 }
-.r2-leader-name {
+.emn {
   font-size: 22px;
   line-height: 1.1;
 }
-.r2-leader-culture {
+.k2key {
   font-size: 15px;
   opacity: 0.72;
 }
-.r2-leader-controls {
+.boali {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -275,7 +275,7 @@
   flex-wrap: wrap;
   justify-content: center;
 }
-.r2-leader-hint {
+.yhc22 {
   font-size: 16px;
   opacity: 0.82;
   min-height: 22px;
