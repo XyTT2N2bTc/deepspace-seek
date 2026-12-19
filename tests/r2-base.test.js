@@ -369,26 +369,33 @@ test('电力：月度发电/用电/电池充放；缺电整网停工且不振荡
   assert.equal(last.failed, false);
   assert.equal(last.gen, 1000);
   assert.equal(last.demand, 100);
-  assert.equal(last.stored, 900, '发电余量充进电池');
-  assert.equal(dss.build.get(bat).obj.power, 900);
+  assert.equal(last.stored, 0, '没有电池储电：发电余量先充进建筑自带储电');
+  assert.equal(last.buffers, 900, '发电余量充进冶炼炉自带储电（powerCap 1000）');
+  assert.equal(dss.build.get(smelter).obj.power, 900);
+  assert.equal(dss.build.get(bat).obj.power, 0);
   assert.equal(R2.base.powerStatus('station_core').gen, 1000);
   assert.equal(R2.base.powerStatus('station_core').demand, 100);
 
   dss.time.advance(30);
   last = R2.base.powerLast('station_core');
   assert.equal(last.failed, false);
-  assert.equal(last.stored, 1800);
+  assert.equal(last.buffers, 1000, '自带储电先充满');
+  assert.equal(last.stored, 800, '充完自带储电后的余电进电池');
+  assert.equal(dss.build.get(bat).obj.power, 800);
 
-  // 20 座炮塔（powerAlways，60 电/座）→ 需求 1300；抽干电池 → 发电 1000 不够 → 整网停工
+  // 20 座炮塔（powerAlways，60 电/座）→ 需求 1300；抽干电池与自带储电 → 发电 1000 不够 → 整网停工
   for (let i = 0; i < 20; i += 1) {
     assert.equal(dss.build.place('station_core', 'basic_turret', 14 + (i % 10), 24 + Math.floor(i / 10), { free: true }).ok, true);
   }
   dss.build.drain(bat, 10000);
+  dss.build.drain(smelter, 10000);
   dss.time.advance(30);
   last = R2.base.powerLast('station_core');
   assert.equal(last.failed, true);
   assert.equal(last.demand, 1300);
   assert.equal(last.gen, 1000);
+  assert.equal(last.stored, 0);
+  assert.equal(last.buffers, 0);
   const turret = { block: 'station_core', x: 14, y: 24 };
   assert.equal(dss.build.get(turret).obj.stop.power, true);
   assert.equal(dss.build.get(smelter).obj.stop.power, true);
@@ -400,6 +407,7 @@ test('电力：月度发电/用电/电池充放；缺电整网停工且不振荡
   assert.equal(last.failed, true);
   assert.equal(dss.build.get(turret).obj.stop.power, true);
   assert.equal(last.stored, 0);
+  assert.equal(last.buffers, 0);
 
   // 增建两块太阳能板 → 3000 ≥ 1300 → 恢复并充电
   freePlace(dss, 'solar_panel', 0, 16);
@@ -409,13 +417,15 @@ test('电力：月度发电/用电/电池充放；缺电整网停工且不振荡
   assert.equal(last.failed, false);
   assert.equal(last.gen, 3000);
   assert.equal(last.demand, 1300);
-  assert.equal(last.stored, 1700);
+  assert.equal(last.buffers, 1700, '余电先轮流充进电网内建筑自带储电');
+  assert.equal(last.stored, 0);
+  assert.equal(R2.base.powerAvailable(), 1700);
   assert.ok(!dss.build.get(turret).obj.stop.power);
   assert.ok(!dss.build.get(smelter).obj.stop.power);
   assert.ok(R2.base.jobStatus(smelter).job, '恢复供电的当月即自动续产');
 });
 
-test('电力：解包/打包、全局电池池 API 与 tech 电力适配器注入', () => {
+test('电力：解包/打包、全局可用电力池 API 与 tech 电力适配器注入', () => {
   let adapter = null;
   const { dss, R2 } = fresh((ctx) => {
     ctx.R2.tech = {
@@ -566,5 +576,76 @@ test('真实资源建造：新局用初始金属经 R2.base.place 造太阳能�
   assert.ok(R2.base.listBuildable().map((b) => b.id).includes('asteroid_catcher'));
   assert.equal(dss.drone.work('station_core').used, 0);
   assert.equal(dss.drone.cargo('station_core').used, 0);
+  assert.equal(h.logs.error.length, 0);
+});
+
+// ===================== 10. P0 电力死锁回归（无电池的 T1 路径） =====================
+
+test('P0 回归：无电池时只靠太阳能余电自充建筑缓冲即可产出研究数据 I，T2 研究电力可查询/扣除', () => {
+  const { h, dss, R2 } = fresh();
+  const c = core(dss);
+  // 研究站前置与材料准备：免费放一座装配厂并单机关掉它的自动循环（只跳过 T1 生产链等待，不改变电力路径）；
+  // 结构件与 1 架额外货运无人机为测试预置（真实玩家需先造无人机工厂：研究站造价 22 件 → 需 5 架货运无人机，开局 4 架）。
+  const asm = freePlace(dss, 'assembler', DECK.x, DECK.y);
+  assert.deepEqual(plain(R2.base.setAuto(asm, false)), { ok: true, auto: false });
+  addCore(dss, { structure: 2, cargo_drone: 1 });
+  R2.base.setAutoEnabled(false); // 施工期间关自动循环（避免自动作业占无人机）
+
+  // 真实资源造太阳能板：扣金属 5 + 算力 5000，占 4 工程无人机 + 2 货运无人机，走工期
+  const solar = R2.base.place('station_core', 'solar_panel', 0, 12, { from: c });
+  assert.equal(solar.ok, true, JSON.stringify(solar));
+  dss.time.advance(dss.build.buildDays('station_core', 'solar_panel', 0, 12));
+  assert.equal(dss.build.isBuilt({ block: 'station_core', x: 0, y: 12 }), true);
+
+  // 真实资源造研究站：扣金属 20 + 结构件 2 + 算力 5000，占 4 工程无人机 + 5 货运无人机，走工期
+  const rs = R2.base.place('station_core', 'research_station', 26, 20, { from: c });
+  assert.equal(rs.ok, true, JSON.stringify(rs));
+  dss.time.advance(dss.build.buildDays('station_core', 'research_station', 26, 20));
+  const rsAddr = { block: 'station_core', x: 26, y: 20 };
+  assert.equal(dss.build.isBuilt(rsAddr), true);
+
+  // 新局没有电池建筑，也没有做任何手动充电
+  const types = dss.build.list({ block: 'station_core' }).map((e) => e.type);
+  assert.equal(types.some((t) => t.indexOf('battery_bank') === 0), false, '不应有电池建筑');
+  assert.equal(dss.build.get(rsAddr).obj.power, 0);
+  assert.equal(R2.base.powerAvailable(100), false, '月初结算前没有任何储电');
+
+  // 恢复自动循环，跨过下一个月初：发电余量先充进建筑自带储电
+  R2.base.setAutoEnabled(true);
+  const today = dss.time.day;
+  const nextMonth = (Math.floor(today / dss.cfg.daysPerMonth) + 1) * dss.cfg.daysPerMonth;
+  assert.ok(nextMonth > today);
+  dss.time.advance(nextMonth - today);
+  const last = R2.base.powerLast('station_core');
+  assert.equal(dss.time.day, nextMonth);
+  assert.equal(last.failed, false);
+  assert.equal(last.gen, 1000);
+  assert.equal(last.demand, 200);
+  assert.equal(last.stored, 0, '没有电池');
+  assert.equal(last.buffers, 800, '发电余量先充进建筑自带储电（装配厂 400 + 研究站 400）');
+  assert.ok(dss.build.get(rsAddr).obj.power > 0, '研究站自带储电已被月度余电自充');
+
+  // 月初电力结算后的自动循环月钩子已用自带储电开工
+  let st = R2.base.jobStatus(rsAddr);
+  assert.ok(st.job, '研究站应已自动开工');
+  assert.deepEqual(plain(st.job.out), { research_data_1: 1 });
+  assert.equal(R2.base.count('station_core', 'research_data_1'), 0);
+
+  // 两批 10 秒研究数据：开工各扣 100 电（自带储电），到期自动收货并续产
+  dss.emit('tick', { dt: 10000 });
+  dss.emit('tick', { dt: 10000 });
+  assert.equal(R2.base.count('station_core', 'research_data_1'), 2);
+  st = R2.base.jobStatus(rsAddr);
+  assert.ok(st.job, '收完两批后仍自动续产');
+
+  // tech 侧 T2 研究（research_data_1×2 + 100 电）走同一组 R2.base 电力 API（powerAvailable/powerSpend）
+  assert.equal(R2.base.powerAvailable(100), true);
+  const before = R2.base.powerAvailable();
+  assert.ok(before >= 100);
+  assert.equal(R2.base.powerSpend(100), true);
+  assert.equal(R2.base.powerAvailable(), before - 100);
+  assert.equal(R2.base.powerAvailable(100), true);
+  // 扣电后研究站仍在运行（未破坏开工/续产）
+  assert.ok(R2.base.jobStatus(rsAddr).job);
   assert.equal(h.logs.error.length, 0);
 });
