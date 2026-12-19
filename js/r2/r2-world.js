@@ -8,7 +8,7 @@
 //   R2.world.reportBattle、attackColony、destroyCore、destroyTerminal、destroyShip、visibleTargets、hostileContacts、colonyDefense、shipPower
 //   R2.world.syncTech/hasTech/borrowedTech/unlockProject/startIndustryProject/projects、R2.world.tick
 // [覆盖与扩展点] 数值在 R2.world.cfg；运行时包裹 dss.build.place 只拦 database_terminal 的“每领袖最多 1 座”；其余全部只读 dss.*。
-// [本棒未写的档] 无（AI 经济/科技/殖民地为世界层抽象，不逐格模拟 R1 产线；玩家基地生产/科技树/2D 战斗由 base/tech/space 负责）。
+// [本棒未写的档] 无（AI 的基地/电力/研究/科技/船坞/舰船/终端/核心建造由真实 R2.ai 实例内的 base/tech+brain 完成，世界层只同步与执行地图/外交/市场/战斗抽象；玩家基地生产/科技树/2D 战斗由 base/tech/space 负责）。
 // [依赖] js/r2/r2-world-data.js 必须先加载；dss.time（day/month）、dss.save（登记 r2_world）、dss.item、可选 dss.build/dss.place/dss.wormhole/dss.grid。
 // 载入期只做定义、登记与挂钩，不碰 document/window/localStorage/requestAnimationFrame。
 
@@ -272,7 +272,7 @@
       industry: { active: false, progress: 0, needed: cfg.industryDays, startedDay: null, doneDay: null },
       // 仅玩家 world-only/旧兼容使用 leader.res；AI 的资源只来自真实 R2.ai 实例库存，初始为空。
       res: def.id === S.playerId ? clone(DATA.initialResources) : {},
-      realCoreCount: def.id === S.playerId ? 0 : 1,
+      realCoreCount: 0,
       aiReady: false,
       map: { knownSystems: [], knownLanes: [], visited: [], scanned: [], knownPois: [] },
       met: {},
@@ -808,7 +808,7 @@
       }
     }
 
-    // 母港殖民地（玩家挂 station_core；AI 只在世界层抽象）
+    // 母港殖民地（玩家挂 station_core；AI 的世界母港殖民地对应真实实例 station_core 核心）
     for (const lid of S.activeLeaders) {
       const l = S.leaders[lid];
       const sys = S.map.systems[l.homeSystem];
@@ -822,7 +822,8 @@
         name: poi.name + '母港殖民地',
         kind: 'home',
         homePort: l.homePort,
-        hasCore: true,
+        // 玩家母港核心来自真实 R1 station_core；AI 的世界核心只由真实 R2.ai 实例 wormhole_core 同步（实例 ready 前为 false）。
+        hasCore: lid === S.playerId,
         coreLost: false,
         block: lid === S.playerId && S.flags.r1 ? 'station_core' : null,
         terminalId: null,
@@ -1156,7 +1157,7 @@
     return W.scan(S.playerId, systemId);
   };
 
-  // —— 燃料与资源（玩家优先走 R1 核心容器；否则走 leader.res 抽象库存）——
+  // —— 燃料与资源（玩家走 R1 核心容器/world-only leader.res；AI 只走真实 R2.ai 实例 network 库存）——
   function r1Containers(leaderId) {
     const out = [];
     if (!S.flags.r1 || leaderId !== S.playerId) return out;
@@ -2649,7 +2650,7 @@
   }
   /**
    * 建造数据库修复终端。玩家有 R1 且 database_terminal 已注册时通过 dss.build.place 真实建造（扣 R1 核心材料/排工期）；
-   * 否则退化为世界层抽象建造（扣世界层资源，terminalBuildDays 天建成）。每领袖最多 1 座。
+   * 玩家在无 R1 建筑定义的 world-only 场景才走降级抽象建造（扣 leader.res，terminalBuildDays 天建成）；AI 一律拒绝代造。每领袖最多 1 座。
    */
   W.buildTerminal = function (leaderId, colonyId) {
     if (colonyId === undefined && typeof leaderId === 'string' && S.colonies[leaderId]) {
@@ -3121,6 +3122,7 @@
   function maybeEliminate(leaderId, byLeaderId) {
     const l = getLeader(leaderId);
     if (!l || l.eliminated) return false;
+    if (l.ai && !l.aiReady) return false; // 实例尚未同步真实核心数，不能淘汰
     if (coreCount(leaderId) > 0) return false;
     eliminateLeader(leaderId, byLeaderId || null);
     return true;
@@ -3317,7 +3319,7 @@
     return { ok: true, colony: clone(col) };
   };
 
-  // ===== AI：抽象经济/科技/殖民地/舰队/攻击/防守/外交/贸易 =====
+  // ===== AI 地图/舰队/攻击/防守/外交/贸易（资源/科技/舰船/终端/核心来自真实 R2.ai 实例） =====
   function aiColonyCap(l) {
     return cfg.aiColonyCapBase + l.tech.tier;
   }

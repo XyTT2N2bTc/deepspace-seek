@@ -566,7 +566,8 @@ test('AI 无 ready 实例：资源/科技/舰船/终端/工业/战略行动零�
     assert.equal(W.colonies(id).length, 1, id + ' 不得凭空扩张');
     assert.equal(W.hasCommStation(id), false);
     assert.equal(W.grantCommStation(id).reason, 'ai_comm_station_from_instance_only');
-    assert.equal(l.realCoreCount, 1, '起始核心来自设计；没有实例就不得再增长');
+    assert.equal(l.realCoreCount, 0, '没有 ready 实例就没有真实核心（不得虚构）');
+    assert.equal(W.homeColony(id).hasCore, false, 'AI 母港核心必须等真实实例同步');
   }
   assert.equal(W.marketHistory().length, 0, 'AI 不得凭空交易');
   assert.ok(W.relations().every((r) => r.status === 'neutral'), 'AI 不得凭空外交');
