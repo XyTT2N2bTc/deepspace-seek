@@ -1326,6 +1326,24 @@
     fire('r2_world_home_block', { leaderId: l.id, colonyId: home.id, block: blockId, hasCore: home.hasCore, day: today() });
     return { ok: true, colony: clone(home) };
   };
+  /** 某殖民地的 R1 建筑清单（玩家殖民地有真实 R1 区块时）；供 space/UI 找防御塔/终端/通讯站等实体。 */
+  W.colonyBuildings = function (colonyId) {
+    const col = S.colonies[colonyId];
+    if (!col || !col.block || !S.flags.r1 || !dss.build || typeof dss.build.list !== 'function') return [];
+    try {
+      return dss.build.list({ block: col.block }).map(function (e) {
+        let built = false;
+        try {
+          built = typeof dss.build.isBuilt === 'function' ? dss.build.isBuilt({ block: e.block, x: e.x, y: e.y }) : false;
+        } catch (err) {
+          built = false;
+        }
+        return { block: e.block, x: e.x, y: e.y, type: e.type, built };
+      });
+    } catch (err) {
+      return [];
+    }
+  };
   W.coreCount = function (leaderId) {
     return coreCount(requireLeader(actor(leaderId)).id);
   };
@@ -2742,6 +2760,19 @@
   W.colonyDefense = function (colonyId) {
     const col = S.colonies[colonyId];
     return col ? colonyDefenseInternal(col) : null;
+  };
+  /** 供 base/space 同步防御塔/护盾/升级等世界层未建模的防御贡献（加到该殖民地的抽象防御上）。 */
+  W.setColonyDefenseBonus = function (colonyId, bonus) {
+    const col = S.colonies[colonyId];
+    if (!col) return { ok: false, reason: 'no_colony' };
+    col.defenseBonus = Number.isFinite(bonus) ? bonus : 0;
+    return { ok: true, defense: colonyDefenseInternal(col), defenseBonus: col.defenseBonus };
+  };
+  W.addColonyDefenseBonus = function (colonyId, delta) {
+    const col = S.colonies[colonyId];
+    if (!col) return { ok: false, reason: 'no_colony' };
+    col.defenseBonus = (col.defenseBonus || 0) + (Number.isFinite(delta) ? delta : 0);
+    return { ok: true, defense: colonyDefenseInternal(col), defenseBonus: col.defenseBonus };
   };
 
   function destroyShipInternal(leaderId, systemId) {
