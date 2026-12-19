@@ -108,6 +108,41 @@
   dss.build.zero['upgrade.unlockAny'] = [];
   dss.build.zero['upgrade.allowResize'] = false;
 
+  /**
+   * 写 R1 既有建筑的一个字段（载入期用）：先给初始副本补一个占位键，避免 dss.build.set 的“键在定义里没有”告警，
+   * 再经官方 dss.build.set 写入真值并重算生效定义。只用于本文件对 R1 建筑的属性补全。
+   * @param {string} type 建筑类型
+   * @param {string} path 点路径
+   * @param {any} value
+   * @returns {void}
+   */
+  R2.base._setBuildField = function (type, path, value) {
+    const init = dss.build.registry.get(type);
+    if (init) {
+      const segs = path.split('.');
+      let obj = init;
+      let changed = false;
+      for (let i = 0; i < segs.length; i += 1) {
+        const k = segs[i];
+        const own = Object.prototype.hasOwnProperty.call(obj, k);
+        if (!own) {
+          dss.setOwn(obj, k, i === segs.length - 1 ? null : {});
+          changed = true;
+        } else if (i < segs.length - 1 && (obj[k] === null || typeof obj[k] !== 'object' || Array.isArray(obj[k]))) {
+          dss.setOwn(obj, k, {});
+          changed = true;
+        }
+        if (i < segs.length - 1) {
+          obj = obj[k];
+        }
+      }
+      if (changed) {
+        dss.build.recompute(type);
+      }
+    }
+    dss.build.set(type, path, value);
+  };
+
   // ===================== 物品 =====================
   dss.item.register('structure', { name: '结构件', sprite: 'items/structure.png' });
   dss.item.register('electronics', { name: '电子件', sprite: 'items/electronics.png' });
@@ -693,53 +728,53 @@
 
   // ===================== R1 既有建筑的属性补全（不新增/不改 R1 建筑 ID） =====================
   // 虫洞核心：基础算力容量 100000、基础消耗 0（load 未写按 0）、装甲 800（design-v0.3：核心纯装甲无盾）
-  dss.build.set('wormhole_core', 'compute', 100000);
-  dss.build.set('wormhole_core', 'armor', 800);
+  R2.base._setBuildField('wormhole_core', 'compute', 100000);
+  R2.base._setBuildField('wormhole_core', 'armor', 800);
 
   // T1 建造前置链（design-v0.2 §2.2）：太阳能板 → 小行星捕获器/采矿机 → 金属冶炼炉 → 无人机工厂/计算阵列 → 装配厂 → 研究站 → 精炼炉/扫描阵列/仓库
-  dss.build.set('asteroid_catcher', 'prereq', ['solar_panel']);
-  dss.build.set('rock_miner', 'prereq', ['solar_panel']);
-  dss.build.set('metal_smelter', 'prereq', ['solar_panel']);
-  dss.build.set('metal_smelter', 'prereqAny', ['asteroid_catcher', 'rock_miner']);
-  dss.build.set('drone_factory', 'prereq', ['metal_smelter']);
-  dss.build.set('basic_compute_array', 'prereq', ['metal_smelter']);
-  dss.build.set('basic_scan_array', 'prereq', ['research_station']);
-  dss.build.set('refinery', 'prereq', ['research_station']);
-  dss.build.set('laser_station', 'prereq', ['research_station']);
-  dss.build.set('battery_bank', 'prereq', ['assembler']);
-  dss.build.set('power_packer', 'prereq', ['assembler']);
-  dss.build.set('power_unpacker', 'prereq', ['assembler']);
+  R2.base._setBuildField('asteroid_catcher', 'prereq', ['solar_panel']);
+  R2.base._setBuildField('rock_miner', 'prereq', ['solar_panel']);
+  R2.base._setBuildField('metal_smelter', 'prereq', ['solar_panel']);
+  R2.base._setBuildField('metal_smelter', 'prereqAny', ['asteroid_catcher', 'rock_miner']);
+  R2.base._setBuildField('drone_factory', 'prereq', ['metal_smelter']);
+  R2.base._setBuildField('basic_compute_array', 'prereq', ['metal_smelter']);
+  R2.base._setBuildField('basic_scan_array', 'prereq', ['research_station']);
+  R2.base._setBuildField('refinery', 'prereq', ['research_station']);
+  R2.base._setBuildField('laser_station', 'prereq', ['research_station']);
+  R2.base._setBuildField('battery_bank', 'prereq', ['assembler']);
+  R2.base._setBuildField('power_packer', 'prereq', ['assembler']);
+  R2.base._setBuildField('power_unpacker', 'prereq', ['assembler']);
 
   // 月度耗电（design-notes 第 32 条：在运行就耗电、闲置不耗；核心/仓库/电力设施不耗电）——R1 无耗电值，以下为保守拟值
-  dss.build.set('asteroid_catcher', 'powerUse', 80);
-  dss.build.set('metal_smelter', 'powerUse', 100);
-  dss.build.set('drone_factory', 'powerUse', 100);
-  dss.build.set('basic_compute_array', 'powerUse', 100);
-  dss.build.set('basic_scan_array', 'powerUse', 50);
-  dss.build.set('rock_miner', 'powerUse', 50);
-  dss.build.set('refinery', 'powerUse', 150);
+  R2.base._setBuildField('asteroid_catcher', 'powerUse', 80);
+  R2.base._setBuildField('metal_smelter', 'powerUse', 100);
+  R2.base._setBuildField('drone_factory', 'powerUse', 100);
+  R2.base._setBuildField('basic_compute_array', 'powerUse', 100);
+  R2.base._setBuildField('basic_scan_array', 'powerUse', 50);
+  R2.base._setBuildField('rock_miner', 'powerUse', 50);
+  R2.base._setBuildField('refinery', 'powerUse', 150);
   // 自带储电缓冲（1 个能量块＝1000 电的量级；供“先吃建筑自带储电”与 DS 娘手动充电）
-  dss.build.set('asteroid_catcher', 'powerCap', 1000);
-  dss.build.set('metal_smelter', 'powerCap', 1000);
-  dss.build.set('drone_factory', 'powerCap', 1000);
-  dss.build.set('basic_compute_array', 'powerCap', 1000);
-  dss.build.set('basic_scan_array', 'powerCap', 1000);
-  dss.build.set('rock_miner', 'powerCap', 1000);
-  dss.build.set('refinery', 'powerCap', 1000);
+  R2.base._setBuildField('asteroid_catcher', 'powerCap', 1000);
+  R2.base._setBuildField('metal_smelter', 'powerCap', 1000);
+  R2.base._setBuildField('drone_factory', 'powerCap', 1000);
+  R2.base._setBuildField('basic_compute_array', 'powerCap', 1000);
+  R2.base._setBuildField('basic_scan_array', 'powerCap', 1000);
+  R2.base._setBuildField('rock_miner', 'powerCap', 1000);
+  R2.base._setBuildField('refinery', 'powerCap', 1000);
   // 计算阵列与扫描阵列建成后常驻运行（不靠点机器），月度按 powerAlways 计耗电
-  dss.build.set('basic_compute_array', 'powerAlways', true);
-  dss.build.set('basic_scan_array', 'powerAlways', true);
+  R2.base._setBuildField('basic_compute_array', 'powerAlways', true);
+  R2.base._setBuildField('basic_scan_array', 'powerAlways', true);
 
   // T2 节点解锁（design-v0.2 §6）
-  dss.build.set('battery_bank', 'unlock', 't2_energy_storage');
-  dss.build.set('power_packer', 'unlock', 't2_energy_storage');
-  dss.build.set('power_unpacker', 'unlock', 't2_energy_storage');
+  R2.base._setBuildField('battery_bank', 'unlock', 't2_energy_storage');
+  R2.base._setBuildField('power_packer', 'unlock', 't2_energy_storage');
+  R2.base._setBuildField('power_unpacker', 'unlock', 't2_energy_storage');
 
   // 电池组 / 打包机 / 解包机：设计造价补结构件；升级链 ID 对齐 lead 要求
-  dss.build.set('battery_bank', 'cost.structure', 1);
-  dss.build.set('power_packer', 'cost.structure', 2);
-  dss.build.set('power_unpacker', 'cost.structure', 2);
-  dss.build.set('battery_bank', 'upgrade', {
+  R2.base._setBuildField('battery_bank', 'cost.structure', 1);
+  R2.base._setBuildField('power_packer', 'cost.structure', 2);
+  R2.base._setBuildField('power_unpacker', 'cost.structure', 2);
+  R2.base._setBuildField('battery_bank', 'upgrade', {
     cost: {
       metal: 20,
       structure: 4,
@@ -750,7 +785,7 @@
     to: 'battery_bank_2',
     unlockAny: ['east_t3_efficient_energy'],
   });
-  dss.build.set('power_packer', 'upgrade', {
+  R2.base._setBuildField('power_packer', 'upgrade', {
     cost: {
       metal: 20,
       structure: 4,
@@ -761,7 +796,7 @@
     to: 'power_packer_2',
     unlockAny: ['east_t3_efficient_energy'],
   });
-  dss.build.set('power_unpacker', 'upgrade', {
+  R2.base._setBuildField('power_unpacker', 'upgrade', {
     cost: {
       metal: 20,
       structure: 4,
@@ -889,7 +924,7 @@
   });
 
   // 精炼炉升级链（西环 T3 精密制造 / T4 先进制造），沿用真空 + 低重力限制
-  dss.build.set('refinery', 'upgrade', {
+  R2.base._setBuildField('refinery', 'upgrade', {
     cost: {
       metal: 20,
       structure: 4,
@@ -940,8 +975,8 @@
   });
 
   // R1 未修舱段：保留在存档与开局里，但不进建造菜单（设计：只作既有未修舱段）
-  dss.build.set('damaged_segment_h', 'buildHidden', true);
-  dss.build.set('damaged_segment_v', 'buildHidden', true);
+  R2.base._setBuildField('damaged_segment_h', 'buildHidden', true);
+  R2.base._setBuildField('damaged_segment_v', 'buildHidden', true);
 
   // ===================== 配方 =====================
   R2.base.recipeTable = {};
