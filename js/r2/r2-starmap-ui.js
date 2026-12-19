@@ -56,6 +56,8 @@
     system_unknown: '该星系尚未被发现',
     blockaded: '航道被封锁',
     no_fuel: '燃料不足',
+    fuel_full: '燃料已满',
+    missing_items: '所需物品不足',
     not_here: '舰船不在目标星系',
     not_visited: '尚未访问该星系',
     no_scanner: '没有可用的扫描器（需要舰船或己方殖民地）',
@@ -210,7 +212,19 @@
     if (poi.kind === 'shrine') return 'map/shrine.png';
     if (poi.kind === 'planet') {
       const t = String(poi.planetType || '');
-      if (t === 'habitable') return 'space/planet_home.png';
+      // 与素材清单一致：habitable 复用母星图；ocean/desert/lava/barren 由 lead 生成别名后直接可用。
+      const planetImages = {
+        rock: 'space/planet_rock.png',
+        ice: 'space/planet_ice.png',
+        gas: 'space/planet_gas.png',
+        habitable: 'space/planet_home.png',
+        home: 'space/planet_home.png',
+        ocean: 'space/planet_ocean.png',
+        desert: 'space/planet_desert.png',
+        lava: 'space/planet_lava.png',
+        barren: 'space/planet_barren.png',
+      };
+      if (planetImages[t]) return planetImages[t];
       if (t) return 'space/planet_' + t + '.png';
       return 'space/planet_rock.png';
     }
@@ -219,8 +233,22 @@
     if (poi.kind === 'cache') return 'space/poi_asteroid.png';
     if (poi.kind === 'nest') return 'space/poi_nest.png';
     if (poi.kind === 'anomaly') return 'space/poi_anomaly.png';
-    if (typeof poi.spriteId === 'string' && /\.png$/i.test(poi.spriteId)) return poi.spriteId;
-    return 'space/poi_' + String(poi.kind || 'unknown') + '.png';
+    // 世界的 spriteId 兜底映射（wreck/cache 等别名统一落到清单里的手绘图）。
+    const spriteMap = {
+      poi_shrine: 'map/shrine.png',
+      poi_ruin: 'space/poi_ruin.png',
+      poi_wreck: 'space/poi_derelict.png',
+      poi_derelict: 'space/poi_derelict.png',
+      poi_cache: 'space/poi_asteroid.png',
+      poi_asteroid: 'space/poi_asteroid.png',
+      poi_nest: 'space/poi_nest.png',
+      poi_anomaly: 'space/poi_anomaly.png',
+    };
+    const spriteId = typeof poi.spriteId === 'string' ? poi.spriteId : '';
+    if (spriteId && spriteMap[spriteId]) return spriteMap[spriteId];
+    if (spriteId && /\.png$/i.test(spriteId)) return spriteId;
+    // 未知信号兜底：统一使用异常现象图，缺图时仍由 R2.ui.img 隐藏并由文字说明。
+    return 'space/poi_anomaly.png';
   }
 
   function resourcesText(poi) {
@@ -419,6 +447,13 @@
     if (ship) ship.cargo = cargo;
     const shipReady = !!ship && ship.active === true && !ship.destroyed;
     const jump = ship && ship.jumping ? ship.jumping : null;
+    // 能量块库存（核心/抽象库存）：供 HUD 显示与加注参考；接口缺失时为未知。
+    const resources = safeCall('resources', [], null);
+    let energyBlocks = null;
+    if (resources && typeof resources === 'object') {
+      const eb = numOrNull(resources.energy_block);
+      energyBlocks = eb === null ? 0 : eb;
+    }
     let currentId = idOf(safeCall('currentSystem', [], null));
     if (!currentId && ship) currentId = jump && jump.to ? jump.to : ship.system;
 
@@ -438,6 +473,7 @@
       ship: ship,
       shipReady: shipReady,
       jump: jump,
+      energyBlocks: energyBlocks,
       currentId: currentId,
     };
   }
@@ -460,6 +496,11 @@
       if (res.fuel !== undefined) detail.push('当前 ' + fmtNum(numOrNull(res.fuel)));
     }
     if (code === 'not_here' && res && res.at) detail.push('舰船位于 ' + systemName(model, String(res.at)));
+    if (code === 'missing_items' && res) {
+      if (res.missing) detail.push(itemName(String(res.missing)) + '不足');
+      if (res.need !== undefined) detail.push('需要 ' + fmtNum(numOrNull(res.need)));
+      if (res.have !== undefined) detail.push('已有 ' + fmtNum(numOrNull(res.have)));
+    }
     if (detail.length) text += '（' + detail.join('，') + '）';
     return text;
   }
@@ -623,6 +664,7 @@
         ship: model.ship || null,
         shipReady: !!model.shipReady,
         jump: model.jump || null,
+        energyBlocks: model.energyBlocks === undefined ? null : model.energyBlocks,
         systems: model.systems || null,
         lanes: model.lanes || null,
         pois: model.pois || null,
@@ -1048,6 +1090,8 @@
         hud.appendChild(el('div', 'r2-starmap-text r2-starmap-error', '跃迁中：' + systemName(model, j.from) + ' → ' + systemName(model, j.to) + '，' + eta));
       }
     }
+    hud.appendChild(el('div', 'r2-starmap-text', '能量块库存：' + (model.energyBlocks === null ? '未知' : fmtNum(model.energyBlocks))));
+    hud.appendChild(el('div', 'r2-starmap-muted', '加注：1 能量块 = 1 燃料（从核心/己方库存扣除）。'));
 
     const actions = el('div', 'r2-starmap-actions');
     const scanBtn = addButton(actions, '扫描', function () { doScan(st); }, 'r2-starmap-btn');
@@ -1058,6 +1102,10 @@
       st.sel.poiId = null;
       refresh(st, true);
     }, 'r2-starmap-btn');
+    const refuelBtn = addButton(actions, '加注 1 块', function () { doRefuel(st, 1); }, 'r2-starmap-btn');
+    refuelBtn.title = '消耗 1 个能量块，加注 1 点燃料';
+    const refuelFullBtn = addButton(actions, '补满', function () { doRefuel(st, 'fill'); }, 'r2-starmap-btn');
+    refuelFullBtn.title = '消耗能量块把燃料补到上限（1 能量块 = 1 燃料）';
     if (model.jump) {
       enterBtn.disabled = true;
       enterBtn.title = '舰船正在跃迁途中，抵达后才能进入星系';
@@ -1480,6 +1528,59 @@
           if (name) names.push(name);
         }
         return '扫描完成：新发现 ' + newPois.length + ' 个目标' + (names.length ? '（' + names.join('、') + '）' : '') + '。';
+      },
+    });
+  }
+
+  /**
+   * 燃料加注：mode 为数字表示加注量（1 块 = 1 燃料）；'fill' 表示补到燃料上限。
+   * 兼容 R2.world.playerRefuel(n) 与 R2.world.refuel(n)（单参数即玩家）。每次点击只调用一次，不重复扣费。
+   */
+  function doRefuel(st, mode) {
+    if (!st || !st.alive) return;
+    const model = st.model;
+    if (!model || model.state !== 'game') {
+      setMessage(st, '无法加注：尚未开始对局。', true);
+      refresh(st, true);
+      return;
+    }
+    if (!model.ship || model.ship.destroyed || !model.shipReady) {
+      setMessage(st, '无法加注：没有现役舰船。', true);
+      refresh(st, true);
+      return;
+    }
+    let amount = 1;
+    if (mode === 'fill') {
+      const fuel = model.ship.fuel;
+      const cap = model.ship.fuelCap;
+      if (fuel === null || cap === null) {
+        setMessage(st, '无法补满：燃料数据不可用，请改用「加注 1 块」。', true);
+        refresh(st, true);
+        return;
+      }
+      const need = Math.ceil(cap - fuel);
+      if (need <= 0) {
+        setMessage(st, '无法补满：燃料已满（' + fmtNum(fuel) + ' / ' + fmtNum(cap) + '）。', true);
+        refresh(st, true);
+        return;
+      }
+      if (model.energyBlocks !== null && model.energyBlocks < need) {
+        setMessage(st, '无法补满：需要 ' + fmtNum(need) + ' 个能量块，库存只有 ' + fmtNum(model.energyBlocks) + '。可改用「加注 1 块」。', true);
+        refresh(st, true);
+        return;
+      }
+      amount = need;
+    }
+    invokeAction(st, 'playerRefuel', [amount], {
+      fallback: 'refuel',
+      defaultMsg: '加注完成。',
+      success: function (res) {
+        const added = res && res.added !== undefined ? numOrNull(res.added) : null;
+        const fuel = res && res.fuel !== undefined ? numOrNull(res.fuel) : null;
+        const cap = model.ship && model.ship.fuelCap !== null ? model.ship.fuelCap : null;
+        let msg = added !== null ? '已加注 ' + fmtNum(added) + ' 点燃料' : '加注完成';
+        if (fuel !== null) msg += '，当前燃料 ' + fmtNum(fuel) + ' / ' + fmtNum(cap);
+        return msg + '。';
       },
     });
   }
