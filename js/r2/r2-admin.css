@@ -706,3 +706,10 @@
     grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   }
 }
+/* 用户手绘的船体/核心/建筑图标是透明底白墨，技科/船坞/终端的浅色槽位需要深空底才能看见；不透明图标不受影响。 */
+#r2-root .r2-admin-icon {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}

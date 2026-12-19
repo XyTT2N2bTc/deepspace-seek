@@ -701,3 +701,11 @@
   background-position: center;
   background-repeat: no-repeat;
 }
+#r2-root .r2-base .r2-base-itemicon,
+#r2-root .r2-base .r2-base-chipimg,
+#r2-root .r2-base .r2-base-hudicon {
+  background-image: url("../../assets/r2/bg/base.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
