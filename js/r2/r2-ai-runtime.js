@@ -20,6 +20,7 @@
     'js/r2/r2-base-content.js', 'js/r2/r2-base-start.js', 'js/r2/r2-base-power.js',
     'js/r2/r2-base-auto.js',
     'js/r2/r2-tech-data.js', 'js/r2/r2-tech-research.js', 'js/r2/r2-tech-shipyard.js',
+    'js/r2/r2-ai-brain.js',
   ];
 
   var instances = new Map();
