@@ -31,6 +31,21 @@
 
   var BLOCK = 'station_core';
   var VERSION = 1;
+  // 与 R2.world.cfg.industryCost 对齐的 T5 工业项目真实预留（不读 world；如 cfg 改动，可在外层设 R2.aiBrain.industryCost 覆盖）
+  var DEFAULT_INDUSTRY_COST = { metal: 150, rare_metal: 20, structure: 20, electronics: 15, energy_block: 15 };
+  function industryCost() {
+    var c = BRAIN && BRAIN.industryCost;
+    if (c && typeof c === 'object') {
+      return {
+        metal: Math.max(0, num(c.metal)),
+        rare_metal: Math.max(0, num(c.rare_metal)),
+        structure: Math.max(0, num(c.structure)),
+        electronics: Math.max(0, num(c.electronics)),
+        energy_block: Math.max(0, num(c.energy_block)),
+      };
+    }
+    return DEFAULT_INDUSTRY_COST;
+  }
   var ENERGY_CAP = 150;          // 能量块库存上限：达到后手动停工打包机，低于下限再复工（防止超过 999 堆叠占格）
   var ENERGY_RESUME = 120;
   var ENERGY_MARKET_FLOOR = 8;   // 建好通讯站后给世界市场留的最低能量块，电子件/中间品开工不低于它
@@ -183,6 +198,10 @@
         if (id === industryNodeId()) {
           var t5Hull = playerInfo().culture === 'east' ? 'hull_t5_cn' : 'hull_t5_us';
           if (!hasHullBuilt(t5Hull)) {
+            return null;
+          }
+          // 数据库终端先真实建成，再解锁工业项目节点，保证终端/探索链路在多舰之后、工业预留之前落地
+          if (builtTypeCountOf('database_terminal') <= 0) {
             return null;
           }
         }
@@ -1145,9 +1164,14 @@
     }
     // T5 工业项目给世界层留的真实库存目标（status 显示；不直接发起）
     var industryUnlocked = T.isUnlocked(industryNodeId());
+    var industryReserveActive = industryUnlocked;
+    var indCost = industryCost();
+    var reserveItems = industryReserveActive
+      ? { metal: indCost.metal, rare_metal: indCost.rare_metal, structure: indCost.structure, electronics: indCost.electronics, energy_block: indCost.energy_block }
+      : null;
     if (industryUnlocked) {
-      structureNeed += 20;
-      electronicsNeed += 15;
+      structureNeed += indCost.structure;
+      electronicsNeed += indCost.electronics;
     }
     var structureProduce = Math.max(0, Math.ceil(structureNeed - itemAvail(st, 'structure')));
     var electronicsProduce = Math.max(0, Math.ceil(electronicsNeed - itemAvail(st, 'electronics')));
@@ -1163,7 +1187,7 @@
       }
     }
     if (industryUnlocked) {
-      energyNeed += 15;
+      energyNeed += indCost.energy_block;
     }
     var energyProduce = Math.max(0, Math.ceil(energyNeed - itemAvail(st, 'energy_block')));
 
@@ -1182,7 +1206,7 @@
       var pin3 = recipeInputs(prId3, 'assembler');
       rareImmediate += num(pin3.rare_metal) * cnt3;
     }
-    var industryRare = industryUnlocked ? 20 : 0;
+    var industryRare = industryUnlocked ? indCost.rare_metal : 0;
     var rareStock = itemAvail(st, 'rare_metal') + Math.floor(itemAvail(st, 'rare_ore') / 4);
     var rareGap = Math.max(0, rareImmediate + industryRare - rareStock);
 
@@ -1247,7 +1271,7 @@
       metalNeed += num(buildingCost(selection.prep.type).metal);
     }
     if (industryUnlocked) {
-      metalNeed += 150;
+      metalNeed += indCost.metal;
     }
     metalNeed += structureProduce * 2 + electronicsProduce * 1;
     var metalGap = Math.max(0, Math.ceil(metalNeed - itemAvail(st, 'metal')));
@@ -1260,19 +1284,22 @@
       return Math.max(num(invNow[id]), num(extra));
     }
     var rareOreHelp = Math.floor(num(invNow.rare_ore) / 4);
-    var rareMetalTarget = Math.max(num(invNow.rare_metal), rareTotal - rareOreHelp);
+    // 工业包预留启动后，rare 目标只保留工业包所需（不让市场继续为已暂停的最终数据 V 抢能量采购）
+    var rareMetalTarget = industryReserveActive
+      ? Math.max(num(invNow.rare_metal), indCost.rare_metal)
+      : Math.max(num(invNow.rare_metal), rareTotal - rareOreHelp);
     var marketNeeds = {
       ore: keepAt('ore', 0),
-      metal: keepAt('metal', industryUnlocked ? 150 : 0),
+      metal: keepAt('metal', industryUnlocked ? indCost.metal : 0),
       rare_ore: keepAt('rare_ore', 0),
       rare_metal: rareMetalTarget,
-      structure: keepAt('structure', industryUnlocked ? 20 : 0),
-      electronics: keepAt('electronics', industryUnlocked ? 15 : 0),
+      structure: keepAt('structure', industryUnlocked ? indCost.structure : 0),
+      electronics: keepAt('electronics', industryUnlocked ? indCost.electronics : 0),
       hive_core: keepAt('hive_core', 0),
       precision_component: keepAt('precision_component', 0),
       hive_matrix: keepAt('hive_matrix', 0),
       quantum_processor: keepAt('quantum_processor', 0),
-      energy_block: keepAt('energy_block', industryUnlocked ? 15 : 0),
+      energy_block: keepAt('energy_block', industryUnlocked ? indCost.energy_block : 0),
     };
 
     // 阻塞/等待原因：固定 code（waiting_market/waiting_items/waiting_power/waiting_drone/waiting_tick/
@@ -1302,7 +1329,28 @@
       }
     }
     var commBuilt = num(st.builtTypeCount.comm_station) > 0;
-    if (dataLevel >= 3 && rareGap > 0) {
+    // 工业包真实预留缺口：通过 waiting_market.items 给世界层采购优先级；能量块不可市场买，走 waiting_items 让本实例自己补
+    if (industryReserveActive) {
+      var indMarketNeed = {};
+      if (num(st.inv.rare_metal) < indCost.rare_metal) indMarketNeed.rare_metal = indCost.rare_metal - num(st.inv.rare_metal);
+      if (num(st.inv.metal) < indCost.metal) indMarketNeed.metal = indCost.metal - num(st.inv.metal);
+      if (num(st.inv.structure) < indCost.structure) indMarketNeed.structure = indCost.structure - num(st.inv.structure);
+      if (num(st.inv.electronics) < indCost.electronics) indMarketNeed.electronics = indCost.electronics - num(st.inv.electronics);
+      var indEnergyNeed = Math.max(0, indCost.energy_block - num(st.inv.energy_block));
+      if (Object.keys(indMarketNeed).length > 0) {
+        if (commBuilt) {
+          blockers.push({ code: 'waiting_market', detail: 'industry package (metal/rare_metal/structure/electronics)', items: indMarketNeed });
+        } else if (T.isBuildingUnlocked('comm_station')) {
+          blockers.push({ code: 'waiting_building', detail: 'comm_station' });
+        } else {
+          blockers.push({ code: 'waiting_tech', detail: t3ExploreNodeId() });
+        }
+      }
+      if (indEnergyNeed > 0) {
+        blockers.push({ code: 'waiting_items', detail: 'industry energy_block', items: { energy_block: indEnergyNeed } });
+      }
+    }
+    if (!industryReserveActive && dataLevel >= 3 && rareGap > 0) {
       if (commBuilt) {
         var marketItems = { rare_metal: Math.max(1, Math.ceil(rareGap)) };
         blockers.push({ code: 'waiting_market', detail: 'rare_metal for research data ' + dataLevel, items: marketItems });
@@ -1459,6 +1507,8 @@
       fullMode: fullMode,
       mode: mode,
       industryUnlocked: industryUnlocked,
+      industryReserveActive: industryReserveActive,
+      reserveItems: reserveItems,
       blockers: blockers,
     };
   }
@@ -1619,6 +1669,20 @@
     if (!want) {
       return { placed: false, reserve: 0, reason: 'no_want' };
     }
+    if (plan && plan.reserveItems) {
+      // 工业包预留启动后不再为升级/成长花包装内物资；等世界层按真实库存发起工业
+      if (want.type === '__upgrade__') {
+        return { placed: false, reserve: 0, reason: 'item_reserve' };
+      }
+      var rcost = buildingCost(want.type);
+      var rkeysB = Object.keys(plan.reserveItems);
+      for (var rbi = 0; rbi < rkeysB.length; rbi += 1) {
+        var ritemB = rkeysB[rbi];
+        if (num(rcost[ritemB]) > 0 && num(st.inv[ritemB]) - num(rcost[ritemB]) < num(plan.reserveItems[ritemB])) {
+          return { placed: false, reserve: 0, reason: 'item_reserve' };
+        }
+      }
+    }
     if (want.type === '__upgrade__') {
       var upRes = tryStationUpgrade(st, plan);
       if (upRes && upRes.ok) {
@@ -1675,6 +1739,7 @@
       reserve: Math.max(0, num(initialReserve)),
       metalReserve: Math.max(0, num(plan.metalReserve)),
       strictMetalReserve: !!plan.strictMetalReserve,
+      reserveItems: plan.reserveItems || null,
       started: 0,
       dataLeft: plan.dataLevel > 0 ? num(plan.dataProduce[plan.dataLevel]) : 0,
       partLeft: copyMap(plan.partProduce),
@@ -1717,6 +1782,17 @@
     var inputs = demandOf(recipe.in || {});
     if (!hasAll(jc.inv, inputs)) {
       return { ok: false, reason: 'missing_items' };
+    }
+    // T5 工业包真实预留：任何作业都不能把包装内物资花到预留线以下
+    if (jc.reserveItems) {
+      var rkeys = Object.keys(jc.reserveItems);
+      for (var rk = 0; rk < rkeys.length; rk += 1) {
+        var ritem = rkeys[rk];
+        var ruse = num(inputs[ritem]);
+        if (ruse > 0 && num(jc.inv[ritem]) - ruse < num(jc.reserveItems[ritem])) {
+          return { ok: false, reason: 'item_reserve' };
+        }
+      }
     }
     // 金属预留通常只约束研究数据作业；门槛“只差金属”时（strict）连装配厂/无人机工厂也让路
     var applyMetalReserve = jc.strictMetalReserve || (machine.type !== 'assembler' && machine.type !== 'drone_factory');
@@ -2157,7 +2233,7 @@
     // 研究站升级（优先用真实研究数据，让更高等级数据尽快可产；首船前不升级，把金属留给船坞/船体模块）
     var st = readState();
     var plan = analyze(st);
-    if (plan.fullMode && tryStationUpgrade(st, plan)) {
+    if (plan.fullMode && !plan.industryReserveActive && tryStationUpgrade(st, plan)) {
       st = readState();
       plan = analyze(st);
     }
