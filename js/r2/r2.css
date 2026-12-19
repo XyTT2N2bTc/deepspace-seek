@@ -150,6 +150,42 @@
 #r2-root .r2-muted {
   opacity: 0.72;
 }
+#r2-root .r2-gameover {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+#r2-root .r2-gameover-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 620px;
+  max-width: 80vw;
+  text-align: center;
+}
+#r2-root .r2-gameover-title {
+  font-size: 46px;
+  letter-spacing: 4px;
+}
+#r2-root .r2-gameover-line {
+  font-size: 24px;
+}
+#r2-root .r2-gameover-hint {
+  font-size: 18px;
+  opacity: 0.82;
+}
+#r2-root .r2-gameover-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
 #r2-root .r2-ink {
   color: #111;
 }

@@ -1,0 +1,516 @@
+/* R2 星图界面：只做布局、定位、旋转、缩放、透明度；所有美术来自 assets/r2/ 下用户手绘的 PNG。
+   不画背景、图标、框体、渐变、阴影、圆角或线段。由 r2-starmap-ui.js 在未链接时自动追加。 */
+
+#r2-root .r2-starmap {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: #fff;
+}
+
+/* —— 地图视口 —— */
+#r2-root .r2-starmap-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+#r2-root .r2-starmap-viewport.dragging {
+  cursor: grabbing;
+}
+#r2-root .r2-starmap-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+
+/* 航道：图片本身是手绘虚线，这里只做定位与旋转 */
+#r2-root .r2-starmap-lane {
+  position: absolute;
+  z-index: 1;
+  object-fit: fill;
+  pointer-events: none;
+  opacity: 0.9;
+}
+#r2-root .r2-starmap-lane.blocked {
+  opacity: 0.3;
+}
+
+/* —— 星系节点 —— */
+#r2-root .r2-starmap-node {
+  position: absolute;
+  z-index: 4;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: 164px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#r2-root .r2-starmap-node-icon {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 64px;
+  transition: transform 0.12s ease;
+}
+#r2-root .r2-starmap-node.is-home .r2-starmap-node-icon {
+  width: 80px;
+  height: 80px;
+}
+#r2-root .r2-starmap-node-art {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-node:hover .r2-starmap-node-icon,
+#r2-root .r2-starmap-node.selected .r2-starmap-node-icon {
+  transform: scale(1.08);
+}
+#r2-root .r2-starmap-sel-ring {
+  position: absolute;
+  left: -16%;
+  top: -16%;
+  width: 132%;
+  height: 132%;
+  object-fit: contain;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-node-label {
+  font-size: 18px;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+}
+#r2-root .r2-starmap-node-sub {
+  font-size: 13px;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0.78;
+}
+#r2-root .r2-starmap-node.unvisited .r2-starmap-node-icon {
+  opacity: 0.5;
+}
+#r2-root .r2-starmap-node.unvisited .r2-starmap-node-label {
+  opacity: 0.72;
+}
+#r2-root .r2-starmap-node.selected .r2-starmap-node-label {
+  font-weight: bold;
+}
+#r2-root .r2-starmap-node.is-current .r2-starmap-node-label {
+  font-weight: bold;
+}
+
+/* —— POI 标记 —— */
+#r2-root .r2-starmap-poi {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 88px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+#r2-root .r2-starmap-poi-icon-wrap {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 34px;
+  transition: transform 0.12s ease;
+}
+#r2-root .r2-starmap-poi:hover .r2-starmap-poi-icon-wrap,
+#r2-root .r2-starmap-poi.selected .r2-starmap-poi-icon-wrap {
+  transform: scale(1.12);
+}
+#r2-root .r2-starmap-poi-icon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-poi-ring {
+  position: absolute;
+  left: -18%;
+  top: -18%;
+  width: 136%;
+  height: 136%;
+  object-fit: contain;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-poi-label {
+  max-width: 88px;
+  font-size: 12px;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#r2-root .r2-starmap-poi.selected .r2-starmap-poi-label {
+  font-weight: bold;
+}
+
+/* —— 己方舰船与领袖标记 —— */
+#r2-root .r2-starmap-ship {
+  position: absolute;
+  z-index: 7;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 140px;
+  color: #fff;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-ship-art {
+  display: block;
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-ship-label {
+  font-size: 13px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+#r2-root .r2-starmap-leader-mark {
+  position: absolute;
+  z-index: 6;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 84px;
+  color: #fff;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-leader-art {
+  display: block;
+  height: 56px;
+  max-width: 60px;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-leader-name {
+  font-size: 12px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+/* —— 顶栏 —— */
+#r2-root .r2-starmap-top {
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: 14px;
+  z-index: 12;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-top > * {
+  pointer-events: auto;
+}
+#r2-root .r2-starmap-titlebox {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+#r2-root .r2-starmap-title {
+  font-size: 30px;
+  letter-spacing: 4px;
+}
+#r2-root .r2-starmap-title-sub {
+  font-size: 16px;
+  opacity: 0.82;
+}
+#r2-root .r2-starmap-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#r2-root .r2-btn.r2-starmap-btn {
+  min-width: 92px;
+  min-height: 48px;
+  padding: 0 10px;
+  font-size: 18px;
+}
+#r2-root .r2-btn.r2-starmap-btn.r2-starmap-btn-sm {
+  min-width: 72px;
+  font-size: 16px;
+  padding: 0 6px;
+}
+#r2-root .r2-btn.r2-starmap-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* —— 左侧舰船 HUD —— */
+#r2-root .r2-starmap-hud {
+  position: absolute;
+  left: 24px;
+  top: 96px;
+  z-index: 10;
+  width: 356px;
+  max-height: calc(100% - 290px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+#r2-root .r2-starmap-hud-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#r2-root .r2-starmap-portrait {
+  flex: 0 0 auto;
+  height: 76px;
+  width: 58px;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-hud-id {
+  min-width: 0;
+}
+#r2-root .r2-starmap-hud-name {
+  font-size: 22px;
+  line-height: 1.15;
+}
+#r2-root .r2-starmap-hud-sub {
+  font-size: 14px;
+  line-height: 1.25;
+  opacity: 0.8;
+}
+#r2-root .r2-starmap-h3 {
+  margin-top: 10px;
+  margin-bottom: 2px;
+  font-size: 18px;
+  line-height: 1.2;
+}
+#r2-root .r2-starmap-text {
+  font-size: 16px;
+  line-height: 1.35;
+}
+#r2-root .r2-starmap-muted {
+  font-size: 14px;
+  line-height: 1.35;
+  opacity: 0.72;
+}
+#r2-root .r2-starmap-error {
+  font-weight: bold;
+}
+#r2-root .r2-starmap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+#r2-root .r2-starmap-msg {
+  margin-top: 6px;
+  min-height: 20px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+#r2-root .r2-starmap-leaders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+#r2-root .r2-starmap-leader-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+#r2-root .r2-starmap-leader-chip-art {
+  height: 36px;
+  width: 28px;
+  object-fit: contain;
+}
+
+/* —— 右侧信息面板 —— */
+#r2-root .r2-starmap-side {
+  position: absolute;
+  right: 24px;
+  top: 96px;
+  z-index: 10;
+  width: 408px;
+  max-height: calc(100% - 190px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+#r2-root .r2-starmap-h2 {
+  margin-bottom: 4px;
+  font-size: 24px;
+  line-height: 1.15;
+}
+#r2-root .r2-starmap-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 2px 0 6px;
+}
+#r2-root .r2-starmap-tag {
+  font-size: 14px;
+  font-weight: bold;
+  line-height: 1.25;
+}
+#r2-root .r2-starmap-poirow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+#r2-root .r2-starmap-poirow.selected {
+  font-weight: bold;
+}
+#r2-root .r2-starmap-poirow-icon {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-poirow-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#r2-root .r2-starmap-poirow-name {
+  font-size: 16px;
+  line-height: 1.15;
+}
+#r2-root .r2-starmap-poirow-sub {
+  font-size: 13px;
+  line-height: 1.25;
+  opacity: 0.78;
+}
+#r2-root .r2-starmap-poidetail {
+  margin-bottom: 10px;
+}
+#r2-root .r2-starmap-poihead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#r2-root .r2-starmap-poi-big {
+  flex: 0 0 auto;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+}
+#r2-root .r2-starmap-side-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* —— 图例 —— */
+#r2-root .r2-starmap-legend {
+  position: absolute;
+  left: 24px;
+  bottom: 86px;
+  z-index: 9;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  max-width: 360px;
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+}
+#r2-root .r2-starmap-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#r2-root .r2-starmap-legend-art {
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+/* —— 未开局 / 无世界 —— */
+#r2-root .r2-starmap-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 80px 10vw;
+}
+#r2-root .r2-starmap-empty-panel {
+  width: 100%;
+  max-width: 760px;
+  text-align: center;
+}
+#r2-root .r2-starmap-empty-title {
+  margin-bottom: 10px;
+  font-size: 30px;
+  line-height: 1.2;
+}
+#r2-root .r2-starmap-empty-text {
+  margin-bottom: 14px;
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+/* —— 窄屏适配（设计基准 1920×1080） —— */
+@media (max-width: 1500px) {
+  #r2-root .r2-starmap-hud { width: 316px; }
+  #r2-root .r2-starmap-side { width: 366px; }
+  #r2-root .r2-starmap-node-label { font-size: 16px; }
+}
+@media (max-width: 1200px) {
+  #r2-root .r2-starmap-hud { width: 282px; }
+  #r2-root .r2-starmap-side { width: 322px; }
+  #r2-root .r2-starmap-h3 { font-size: 16px; }
+  #r2-root .r2-starmap-text { font-size: 14px; }
+  #r2-root .r2-starmap-node { width: 130px; }
+  #r2-root .r2-starmap-node-label { font-size: 14px; }
+  #r2-root .r2-starmap-legend { display: none; }
+}

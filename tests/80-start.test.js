@@ -23,6 +23,11 @@ const FILES = Array.from(
   fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').matchAll(/<script src="js\/([^"]+)\.js"><\/script>/g),
 ).map((m) => m[1]).filter((n) => n !== '99-boot');
 
+// R2 在 index.html 中追加了会覆写新开局/自动循环的脚本；本文件是 R1 块 G 的整合验收，
+// 只保留 R1 的前 12 个脚本（00-core…90-save），避免 R2 的新开局覆盖影响 R1 的断言。
+// R2 自己的开局/世界/自动循环由 tests/r2-*.test.js 与浏览器冒烟验证。
+FILES.splice(12);
+
 /** index.html 列了但仓库里还没有的脚本。 */
 const MISSING = FILES.filter((n) => !fs.existsSync(path.join(ROOT, 'js', n + '.js')));
 
