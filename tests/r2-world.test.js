@@ -408,6 +408,10 @@ test('AI：会研究/扩张/造舰/建终端、主动外交与市场交易', () 
   W.enableShip('deepseek', { fuel: 8 });
   dss.time.advance(100);
   assert.equal(W.winner(), null, '第 100 天不应已有赢家（固定种子）');
+  // 平衡 A：AI 研究变慢且终端需 T5；继续推进到 450 天再检查其发展（固定种子下此时仍未终局）。
+  dss.time.advance(300);
+  // T5 终端与世界层建造窗口；固定种子下该局在 458 天结束，450 天仍可观察。
+  dss.time.advance(50);
   let maxTier = 0;
   let anyShip = false;
   let anyExpanded = false;

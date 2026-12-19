@@ -39,11 +39,11 @@ R2.world.cfg = Object.assign({
   aiCommStationCost: { metal: 25, energy_block: 1 },
   aiColonyCost: { metal: 30, energy_block: 2 },
   aiCoreCost: { metal: 35, energy_block: 3 },
-  aiResearchNeed: { 1: 25, 2: 35, 3: 50, 4: 65 }, // 从 tier n 升到 n+1 需要的累计研究点（每层清零重算）
+  aiResearchNeed: { 1: 50, 2: 70, 3: 100, 4: 130 }, // 从 tier n 升到 n+1 需要的累计研究点（每层清零重算；平衡 A 加倍）
   aiFinalTechNeed: 30, // tier5 后解锁最终科技所需研究点
-  aiResearchBase: 1, // AI 每日基础研究点
-  aiResearchPerTier: 0.12,
-  aiResearchPerColony: 0.1,
+  aiResearchBase: 0.5, // AI 每日基础研究点（平衡 A 减半）
+  aiResearchPerTier: 0.06,
+  aiResearchPerColony: 0.05,
   aiColonyCapBase: 3, // AI 殖民地上限 = base + tier
   aiCoreCapMax: 5,
   // —— 外交 ——
