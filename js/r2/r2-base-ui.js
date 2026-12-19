@@ -2,12 +2,14 @@
 // [模块职责] R2 母港/殖民地全屏界面（r2-base-ui）：地图（地板/地块/建筑/幽灵/选中环）、资源与算力 HUD、建造面板、
 //   选中建筑面板、殖民地（虫洞核心）切换，并在时间推进、建筑变化时刷新。只做 DOM 布局、定位、缩放与透明度。
 // [公开接口] R2.ui.register('base', { label:'母港', order:10, render(root, arg), leave() })
-//   R2.ui.baseUi = { version, reasonText, itemName, floorTile, buildingImage, formatNumber, formatItems }（纯函数，供界面与测试复用）
+//   R2.ui.baseUi = { version, reasonText, droneHintText, recipeAvailable, itemName, floorTile, buildingImage, formatNumber, formatItems }
 //   render 的 arg 可为区块 ID 或 { block }，用来指定初始显示的殖民地；不带时用上次/母港/第一个已开核心。
 // [依赖（全部运行时存在性读取，缺失时降级）]
-//   R2.ui：register / asset / img / setBg；R2.world：playerLeader / leaderInfo（领袖显示）；R2.tech：isBuildingUnlocked；
+//   R2.ui：register / asset / img / setBg；R2.world：playerLeader / leaderInfo（领袖显示）；
+//   R2.tech：isBuildingUnlocked / isRecipeUnlocked（船体/模块配方门禁）/ maxResearchDataLevel / isResearchDataLevelUnlocked；
 //   R2.base：inventory / powerStatus / computeStatus / jobStatus / isAuto / setAuto / autoEnabled / listBuildable /
-//            recipeOf / isUpgradeUnlocked / coreOf（有则优先，缺则回到 R1）。
+//            recipeOf / recipesFor / selectedRecipeKey / selectRecipe / researchLevel / setResearchDataLevel /
+//            prereqMet / missingPrereq / isUpgradeUnlocked / coreOf（有则优先，缺则回到 R1）。
 //   R1 dss：place / grid / floor / layer / build / wormhole / item / recipe / job / task / drone / compute / time / tag。
 // [美术] 只用 assets/r2/ 的手绘 PNG：bg/base.png、tiles/*.png、buildings/*.png、items/*.png、ui/select_ring.png、leaders/*.png；
 //   所有框体/按钮/标签/进度条/物品槽仍用 r2.css 的 9-slice 类。缺图时图片隐藏或只显示文字，绝不用 CSS/Canvas 画出替代图形。
@@ -118,6 +120,12 @@
     prereq: '缺少前置建筑',
     hidden: '该建筑不在当前建造菜单中',
     unknown_type: '未知建筑类型',
+    not_for_building: '该配方不是这座建筑可用的',
+    unknown_recipe: '配方不存在',
+    not_research_data: '该配方不是研究数据配方',
+    auto_off: '该建筑的自动循环已关闭',
+    tech_locked: '科技尚未解锁',
+    level_not_supported: '当前建筑等级不支持该研究数据等级',
   };
   const STOP_LABELS = {
     build: '建造中',
@@ -133,6 +141,7 @@
     maintain: '维护',
     upgrade: '升级/修复',
   };
+  const LEVEL_ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
   const TILE_CACHE = new Map(); // 资源路径 → true（有图）/ false（没有图）；未登记表示还没探测
   const FLOOR_DATA_CACHE = new Map();
   let preferredBlock = null;
@@ -245,6 +254,14 @@
     return text;
   }
 
+  /** 无人机不足时的补充提示：计数由调用方按当前区块无人机舰队给出（可为空）。 */
+  function droneHintText(reason, fleet) {
+    if (reason !== 'no_drone' && reason !== 'no_work_drone') return '';
+    let counts = '';
+    if (fleet && finite(fleet.free) && finite(fleet.total)) counts = '（可用 ' + fleet.free + '/总 ' + fleet.total + '）';
+    return counts + '→ 可关闭自动循环或造无人机工厂';
+  }
+
   function cultureName(c) {
     const s = String(c === undefined || c === null ? '' : c);
     const k = s.toLowerCase();
@@ -261,6 +278,21 @@
       warnOnce(key || ('call:' + name), '调用 ' + name + ' 失败', err);
       return undefined;
     }
+  }
+
+  /**
+   * 配方是否真正可用：R2.base 的 unlocked 标记 + R2.tech 的配方解锁查询。
+   * tech 对船体/模块配方（make_<物品 ID>）有额外门禁，而 base 的船体/模块配方本身不带 unlock 字段；
+   * 只查 base 会把未解锁的船体/模块配方当成可用，所以这里必须再问 tech。
+   */
+  function recipeAvailable(info) {
+    if (!info || typeof info !== 'object') return false;
+    if (info.unlocked === false) return false;
+    if (R2.tech && isFn(R2.tech.isRecipeUnlocked)) {
+      const v = callMaybe(R2.tech, 'isRecipeUnlocked', [info.key], 'tech:isRecipeUnlocked');
+      if (typeof v === 'boolean') return v;
+    }
+    return true;
   }
 
   // ———————————————————————————— 运行时数据适配（R2.world / R2.base / R2.tech → R1 降级） ————————————————————————————
@@ -893,6 +925,7 @@
     let removeConfirm = null;
     let placementType = null;
     let activeCategory = 'all';
+    let showLockedRecipes = false;
     let hoverCell = null;
     let hoverKey = null;
     let ghostType = null;
@@ -1106,6 +1139,21 @@
       return out;
     }
 
+    /** 拒绝原因文案：在纯文案上补充本区块空闲无人机计数与可行对策。 */
+    function reasonTextWithFleet(res, block) {
+      let text = reasonText(res);
+      if (res && (res.reason === 'no_drone' || res.reason === 'no_work_drone')) {
+        let fleet = null;
+        try {
+          if (block) fleet = res.reason === 'no_drone' ? dss.drone.cargo(block) : dss.drone.work(block);
+        } catch (err) {
+          fleet = null;
+        }
+        text += droneHintText(res.reason, fleet);
+      }
+      return text;
+    }
+
     function recipeOf(addrOrType) {
       let recipe = null;
       const B = R2.base;
@@ -1131,6 +1179,135 @@
     function recipeOut(recipe) {
       if (!recipe) return {};
       return recipe.out && typeof recipe.out === 'object' ? recipe.out : (recipe.outputs && typeof recipe.outputs === 'object' ? recipe.outputs : {});
+    }
+
+    function recipeTitle(info) {
+      if (!info || typeof info !== 'object') return '';
+      if (typeof info.name === 'string' && info.name !== '') return info.name;
+      const out = info.out && typeof info.out === 'object' ? info.out : {};
+      const keys = Object.keys(out);
+      if (keys.length === 1) return itemName(keys[0]) + ' ×' + out[keys[0]];
+      return String(info.key || '');
+    }
+
+    function recipePeriodText(info) {
+      if (!info) return '';
+      if (info.mode === 'seconds') return (Number(info.seconds) || 0) + ' 秒';
+      if (info.mode === 'timer') return (Number(info.days) || 0) + ' 天';
+      return '月度';
+    }
+
+    function nodeDisplayName(id) {
+      let name = String(id);
+      try {
+        if (R2.tech && isFn(R2.tech.getNode)) {
+          const node = callMaybe(R2.tech, 'getNode', [id], 'tech:getNode');
+          if (node && node.name) name = String(node.name);
+        } else if (R2.tech && R2.tech.nodeDefs && R2.tech.nodeDefs[id] && R2.tech.nodeDefs[id].name) {
+          name = String(R2.tech.nodeDefs[id].name);
+        }
+      } catch (err) {
+        /* 用 ID */
+      }
+      return name;
+    }
+
+    function recipeLockText(info) {
+      if (!info) return '未解锁';
+      const ids = [];
+      if (typeof info.unlock === 'string' && info.unlock) ids.push(info.unlock);
+      if (Array.isArray(info.unlockAny)) {
+        for (let i = 0; i < info.unlockAny.length; i += 1) {
+          if (typeof info.unlockAny[i] === 'string' && info.unlockAny[i]) ids.push(info.unlockAny[i]);
+        }
+      }
+      if (ids.length > 0) return '未解锁（需科技：' + ids.map(nodeDisplayName).join(' / ') + '）';
+      return '未解锁（需在科技界面解锁对应科技）';
+    }
+
+    /**
+     * 选中建筑的多配方菜单模型：R2.base.recipesFor 枚举 + R2.tech.isRecipeUnlocked 门禁；
+     * 研究站不用普通多配方列表，而是显示 tech 控制的研究数据等级。
+     */
+    function recipeMenu(addr, type, hit) {
+      const menu = {
+        isResearchStation: false,
+        items: [],
+        selectedKey: '',
+        unlockedCount: 0,
+        lockedCount: 0,
+        currentLevel: 0,
+        maxLevel: 0,
+        levels: [],
+      };
+      try {
+        menu.isResearchStation = dss.build.field(type, 'researchStation') === true;
+      } catch (err) {
+        menu.isResearchStation = false;
+      }
+      if (menu.isResearchStation) {
+        if (R2.base && isFn(R2.base.researchLevel)) {
+          const lv = Number(callMaybe(R2.base, 'researchLevel', [], 'base:researchLevel'));
+          menu.currentLevel = Number.isInteger(lv) && lv >= 1 && lv <= 5 ? lv : 1;
+        } else {
+          menu.currentLevel = 1;
+        }
+        menu.maxLevel = 5;
+        if (R2.tech && isFn(R2.tech.maxResearchDataLevel)) {
+          const mx = Number(callMaybe(R2.tech, 'maxResearchDataLevel', [], 'tech:maxResearchDataLevel'));
+          if (Number.isInteger(mx) && mx >= 1 && mx <= 5) menu.maxLevel = mx;
+        }
+        for (let lvl = 1; lvl <= 5; lvl += 1) {
+          let unlocked = lvl <= menu.maxLevel;
+          if (R2.tech && isFn(R2.tech.isResearchDataLevelUnlocked)) {
+            const u = callMaybe(R2.tech, 'isResearchDataLevelUnlocked', [lvl], 'tech:isResearchDataLevelUnlocked');
+            if (typeof u === 'boolean') unlocked = u;
+          }
+          menu.levels.push({ level: lvl, unlocked: unlocked, current: lvl === menu.currentLevel });
+        }
+      }
+      if (R2.base && isFn(R2.base.recipesFor)) {
+        const list = callMaybe(R2.base, 'recipesFor', [type], 'base:recipesFor');
+        if (Array.isArray(list)) {
+          let selected = '';
+          if (isFn(R2.base.selectedRecipeKey)) {
+            const sk = callMaybe(R2.base, 'selectedRecipeKey', [hit], 'base:selectedRecipeKey');
+            if (typeof sk === 'string') selected = sk;
+          }
+          menu.selectedKey = selected;
+          for (let i = 0; i < list.length; i += 1) {
+            const info = list[i];
+            if (!info || typeof info !== 'object' || typeof info.key !== 'string') continue;
+            const available = recipeAvailable(info);
+            menu.items.push({ info: info, available: available, selected: info.key === selected });
+            if (available) menu.unlockedCount += 1;
+            else menu.lockedCount += 1;
+          }
+        }
+      }
+      return menu;
+    }
+
+    function recipeMenuSignature(menu) {
+      if (!menu) return null;
+      const levels = menu.levels.map(function (l) { return (l.unlocked ? '1' : '0') + (l.current ? '*' : ''); }).join('');
+      const items = menu.items.map(function (it) {
+        const info = it.info;
+        return [
+          info.key,
+          it.available ? '1' : '0',
+          it.selected ? '*' : '',
+          recipeTitle(info),
+          recipePeriodText(info),
+          info.power === undefined ? '' : info.power,
+          info.tokens === undefined ? '' : info.tokens,
+          info.unlock || '',
+          Array.isArray(info.unlockAny) ? info.unlockAny.join('+') : '',
+          JSON.stringify(info.in || {}),
+          JSON.stringify(info.out || {}),
+        ].join('~');
+      }).join('|');
+      return [menu.isResearchStation ? '1' : '0', menu.currentLevel, menu.maxLevel, levels, menu.selectedKey, menu.unlockedCount, menu.lockedCount, items].join('#');
     }
 
     function jobStatusOf(addr) {
@@ -1811,7 +1988,7 @@
         selected = res.addr ? { block: res.addr.block, x: res.addr.x, y: res.addr.y } : null;
         refreshEverything();
       } else {
-        flash('无法放置：' + reasonText(res));
+        flash('无法放置：' + reasonTextWithFleet(res, currentBlock));
         updateHoverStatus();
       }
     }
@@ -2089,10 +2266,16 @@
       } catch (err) {
         recipeSig = 'err';
       }
+      let menuSig = null;
+      try {
+        menuSig = recipeMenuSignature(recipeMenu(hit, hit.type, hit));
+      } catch (err) {
+        menuSig = 'err';
+      }
       return JSON.stringify([
         block, hit.type, hit.x, hit.y, day, hit.obj, tasks,
         auto.text, jstat ? [jstat.auto, jstat.stop, jstat.powerUse, jobSig] : null,
-        fleet.work, fleet.cargo, recipeSig, removeConfirm ? 1 : 0,
+        fleet.work, fleet.cargo, recipeSig, menuSig, removeConfirm ? 1 : 0,
       ]);
     }
 
@@ -2245,6 +2428,15 @@
       const tasks = taskList(hit.block, [hit.x, hit.y]);
       const fleet = droneFleet(hit.block);
       const recipe = recipeOf(hit);
+      const menu = recipeMenu(hit, type, hit);
+      let producingText = '无可用配方';
+      if (recipe) {
+        const pout = recipeOut(recipe);
+        const poutText = Object.keys(pout).length > 0 ? formatItems(pout) : (known && dss.build.field(type, 'yieldTag') ? '按占地矿脉逐格产出' : '无产出');
+        producingText = (recipe.name ? String(recipe.name) + ' → ' : '') + poutText;
+      } else if (menu.isResearchStation) {
+        producingText = '无可用配方（当前研究站不支持所选研究数据等级）';
+      }
       let core = null;
       try {
         core = coreOf(hit.block);
@@ -2276,6 +2468,7 @@
       else stateText = '运行中';
       st.appendChild(line('当前', stateText));
       st.appendChild(line('自动循环', auto.text));
+      st.appendChild(line('在产配方', producingText));
       if (jstat && finite(jstat.powerUse) && jstat.powerUse > 0) st.appendChild(line('耗电', formatNumber(jstat.powerUse) + ' 电'));
       inspBodyEl.appendChild(st);
 
@@ -2300,6 +2493,72 @@
           rs.appendChild(line('配方', '没有配方（不能开工）'));
         }
         inspBodyEl.appendChild(rs);
+      }
+
+      // 多配方选择（装配厂等）/ 研究站的研究数据等级（由 tech 控制）
+      if (known && menu) {
+        if (menu.isResearchStation) {
+          const ls = section('研究数据等级（科技模块控制）');
+          ls.appendChild(line('当前等级', '研究数据 ' + (LEVEL_ROMAN[menu.currentLevel] || menu.currentLevel)));
+          const row = h('div', 'r2-base-actions');
+          for (let i = 0; i < menu.levels.length; i += 1) {
+            const lv = menu.levels[i];
+            const b = miniBtn('研究数据 ' + (LEVEL_ROMAN[lv.level] || lv.level) + (lv.unlocked ? '' : ' · 未解锁'), function () { onSelectResearchLevel(lv.level); });
+            b.disabled = !lv.unlocked;
+            if (lv.current) b.classList.add('selected');
+            b.dataset.level = String(lv.level);
+            b.title = lv.unlocked ? '切换研究站生产的研究数据等级（R2.tech.setResearchDataLevel）' : '需先升级研究站（当前最高可生产等级 ' + menu.maxLevel + '）';
+            row.appendChild(b);
+          }
+          ls.appendChild(row);
+          ls.appendChild(h('div', 'r2-base-muted', '研究站只生产该等级的研究数据；选择由 R2.tech.setResearchDataLevel 记录，这里通过 R2.base.setResearchDataLevel 切换。'));
+          inspBodyEl.appendChild(ls);
+        } else if (menu.items.length > 1) {
+          const ms = section('生产配方（已解锁 ' + menu.unlockedCount + ' / 共 ' + menu.items.length + '）');
+          let selectedItem = null;
+          for (let i = 0; i < menu.items.length; i += 1) if (menu.items[i].selected) selectedItem = menu.items[i];
+          if (menu.selectedKey && selectedItem && !selectedItem.available) {
+            ms.appendChild(h('div', 'r2-base-muted', '当前选中的配方“' + recipeTitle(selectedItem.info) + '”未解锁/不可用，自动循环不会开工；请选择下面已解锁的配方。'));
+          }
+          const visibleAvail = menu.items.filter(function (it) { return it.available; });
+          const visibleLocked = showLockedRecipes ? menu.items.filter(function (it) { return !it.available; }) : [];
+          const ordered = visibleAvail.concat(visibleLocked);
+          const list = h('div', 'r2-base-recipelist');
+          if (ordered.length === 0) list.appendChild(h('div', 'r2-base-muted', '暂无可用的已解锁配方。'));
+          for (let i = 0; i < ordered.length; i += 1) {
+            const item = ordered[i];
+            const info = item.info;
+            const btn = h('button', 'r2-btn r2-base-recipe' + (item.selected ? ' selected' : '') + (item.available ? '' : ' r2-base-locked'));
+            btn.type = 'button';
+            btn.dataset.recipe = info.key;
+            btn.disabled = !item.available;
+            btn.appendChild(h('span', 'r2-base-recipe-title', recipeTitle(info) + (item.selected ? ' · 当前' : '') + (item.available ? '' : ' · 未解锁')));
+            const outObj = info.out && typeof info.out === 'object' ? info.out : {};
+            const inObj = info.in && typeof info.in === 'object' ? info.in : {};
+            btn.appendChild(h('span', 'r2-base-recipe-sub', '产出：' + (Object.keys(outObj).length > 0 ? formatItems(outObj) : '按地块产出') + ' · 投入：' + formatItems(inObj)));
+            let meta = '工期 ' + recipePeriodText(info);
+            if (finite(info.power) && info.power > 0) meta += ' · 耗电 ' + formatNumber(info.power) + ' 电';
+            if (finite(info.tokens) && info.tokens > 0) meta += ' · 预支算力 ' + formatNumber(info.tokens);
+            if (!item.available) meta += ' · ' + recipeLockText(info);
+            btn.appendChild(h('span', 'r2-base-recipe-sub', meta));
+            btn.title = item.available ? '点击后自动循环按此配方生产（当前作业完成后生效）' : recipeLockText(info);
+            btn.addEventListener('click', function () {
+              if (!active || btn.disabled) return;
+              onSelectRecipe(hit, info);
+            });
+            list.appendChild(btn);
+          }
+          ms.appendChild(list);
+          if (menu.lockedCount > 0) {
+            const tgl = miniBtn(showLockedRecipes ? '收起未解锁配方' : ('显示未解锁配方（' + menu.lockedCount + '）'), function () {
+              showLockedRecipes = !showLockedRecipes;
+              refreshSelected(true);
+            });
+            tgl.title = '未解锁配方仅作展示；解锁后自动循环可选';
+            ms.appendChild(tgl);
+          }
+          inspBodyEl.appendChild(ms);
+        }
       }
 
       // 作业
@@ -2526,6 +2785,63 @@
     }
 
     // —— 操作（真实调用 R1 / R2 API） ——
+    function onSelectRecipe(hit, info) {
+      if (!R2.base || !isFn(R2.base.selectRecipe)) {
+        flash('切换配方 API 不可用（R2.base.selectRecipe 不存在）');
+        return;
+      }
+      const addr = { block: hit.block, x: hit.x, y: hit.y };
+      let res;
+      try {
+        res = R2.base.selectRecipe(addr, info.key);
+      } catch (err) {
+        flash('切换配方失败：' + String(err && err.message ? err.message : err));
+        return;
+      }
+      if (!res || res.ok !== true) {
+        flash('无法切换配方：' + reasonText(res || { reason: 'unknown_recipe' }));
+        return;
+      }
+      let msg = '已切换配方：' + recipeTitle(info);
+      let running = false;
+      try {
+        const g = buildingGet(addr);
+        running = !!(g && g.obj && g.obj.job);
+      } catch (err) {
+        running = false;
+      }
+      if (running) msg += '（当前作业完成后自动循环按新配方生产）';
+      flash(msg);
+      refreshEverything();
+    }
+
+    function onSelectResearchLevel(level) {
+      let res;
+      let ok = true;
+      let reason = '';
+      try {
+        if (R2.base && isFn(R2.base.setResearchDataLevel)) res = R2.base.setResearchDataLevel(level);
+        else if (R2.tech && isFn(R2.tech.setResearchDataLevel)) res = callMaybe(R2.tech, 'setResearchDataLevel', [level], 'tech:setResearchDataLevel');
+        else {
+          flash('研究数据等级 API 不可用');
+          return;
+        }
+      } catch (err) {
+        flash('切换研究数据等级失败：' + String(err && err.message ? err.message : err));
+        return;
+      }
+      if (res && typeof res === 'object' && res.ok === false) {
+        ok = false;
+        reason = res.reason || 'locked';
+      } else if (res === false) {
+        ok = false;
+        reason = 'locked';
+      }
+      if (ok) flash('研究站生产等级已切换：研究数据 ' + (LEVEL_ROMAN[level] || level));
+      else flash('无法切换研究数据等级：' + reasonText({ reason: reason }));
+      refreshEverything();
+    }
+
     function onOperate(hit) {
       const addr = { block: hit.block, x: hit.x, y: hit.y };
       let res;
@@ -2549,7 +2865,7 @@
         }
         flash(msg);
       } else {
-        let msg = '操作失败：' + reasonText(res);
+        let msg = '操作失败：' + reasonTextWithFleet(res, hit.block);
         if (res && res.collected && Object.keys(res.collected).length > 0) msg = '已收货 ' + formatItems(res.collected) + '；' + msg;
         flash(msg);
       }
@@ -2573,7 +2889,7 @@
       if (res && res.ok) {
         flash(Object.keys(res.collected || {}).length > 0 ? ('已收货：' + formatItems(res.collected)) : '没有产出可收');
       } else {
-        flash('收货失败：' + reasonText(res));
+        flash('收货失败：' + reasonTextWithFleet(res, hit.block));
       }
       refreshEverything();
     }
@@ -2603,7 +2919,7 @@
       if (res && res.ok) {
         flash('已派维护任务：' + res.task);
       } else {
-        flash('无法维护：' + reasonText(res));
+        flash('无法维护：' + reasonTextWithFleet(res, hit.block));
       }
       refreshEverything();
     }
@@ -2621,7 +2937,7 @@
       if (res && res.ok) {
         flash('已开始升级/修复：' + res.task);
       } else {
-        flash('无法升级：' + reasonText(res));
+        flash('无法升级：' + reasonTextWithFleet(res, hit.block));
       }
       refreshEverything();
     }
@@ -2649,7 +2965,7 @@
         refreshSelected(true);
         return;
       }
-      flash('无法拆除：' + reasonText(res));
+      flash('无法拆除：' + reasonTextWithFleet(res, hit.block));
     }
 
     function onConfirmRemove(hit) {
@@ -2670,7 +2986,7 @@
         deselect();
         refreshEverything();
       } else {
-        flash('无法拆除：' + reasonText(res));
+        flash('无法拆除：' + reasonTextWithFleet(res, hit.block));
         refreshSelected(true);
       }
     }
@@ -2684,7 +3000,7 @@
         flash('切换自动循环失败：' + String(err && err.message ? err.message : err));
         return;
       }
-      if (res === false || (res && res.ok === false)) flash('无法切换自动循环：' + (res && res.reason ? reasonText(res) : '被拒绝'));
+      if (res === false || (res && res.ok === false)) flash('无法切换自动循环：' + (res && res.reason ? reasonTextWithFleet(res, hit.block) : '被拒绝'));
       else flash(on ? '已开启本建筑的自动循环' : '已关闭本建筑的自动循环');
       refreshEverything();
     }
@@ -2703,7 +3019,7 @@
         return;
       }
       if (res && res.ok) flash('已开始扫描：' + target.name + '（' + res.task + '）');
-      else flash('无法扫描：' + reasonText(res));
+      else flash('无法扫描：' + reasonTextWithFleet(res, hit.block));
       refreshEverything();
     }
 
@@ -3053,6 +3369,8 @@
   R2.ui.baseUi = {
     version: 1,
     reasonText: reasonText,
+    droneHintText: droneHintText,
+    recipeAvailable: recipeAvailable,
     itemName: itemName,
     floorTile: floorTile,
     buildingImage: buildingImage,
