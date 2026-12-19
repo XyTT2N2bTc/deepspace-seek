@@ -412,6 +412,7 @@ test('电力：月度发电/用电/电池充放；缺电整网停工且不振荡
   assert.equal(last.stored, 1700);
   assert.ok(!dss.build.get(turret).obj.stop.power);
   assert.ok(!dss.build.get(smelter).obj.stop.power);
+  assert.ok(R2.base.jobStatus(smelter).job, '恢复供电的当月即自动续产');
 });
 
 test('电力：解包/打包、全局电池池 API 与 tech 电力适配器注入', () => {

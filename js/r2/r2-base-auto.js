@@ -556,6 +556,15 @@
     }
   });
 
+  // 月初（compute 月结、电力结算之后）：电力恢复/算力预支归零后再试一次，避免停工的建筑白等一天。
+  dss.on('month', function () {
+    try {
+      R2.base.auto.runAll();
+    } catch (err) {
+      console.error('[R2.base] 自动循环月推进出错', err);
+    }
+  });
+
   dss.on('load', function () {
     R2.base.auto.rebuild();
   });
