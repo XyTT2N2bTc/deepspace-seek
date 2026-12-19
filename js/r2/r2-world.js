@@ -844,6 +844,7 @@
       startDay: S.startDay,
     };
     fire('r2_world_start', clone(summary));
+    refreshPlayerTech();
     return summary;
   };
   W.newGame = function (playerLeaderId, mapSize, opts) {
@@ -860,6 +861,7 @@
   // —— 静态内容查询 ——
   W.leaders = clone(DATA.leaders);
   W.leaderInfo = function (id) {
+    if (id === undefined || id === null) id = S.playerId;
     const def = LEADER_DEF[id];
     return def ? clone(def) : null;
   };
@@ -882,7 +884,7 @@
     return S.activeLeaders.slice();
   };
   W.leader = function (id) {
-    const l = getLeader(id);
+    const l = getLeader(id === undefined || id === null ? S.playerId : id);
     return l ? clone(l) : null;
   };
   W.leaderState = W.leader;
@@ -977,6 +979,10 @@
     return { ok: true, ship: clone(ship) };
   }
   W.enableShip = function (leaderId, opts) {
+    if (leaderId && typeof leaderId === 'object') {
+      opts = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     return enableShip(actor(leaderId), opts);
   };
@@ -986,6 +992,10 @@
     return enableShip(actor(leaderId), opts);
   };
   W.syncShip = function (leaderId, patch) {
+    if (patch === undefined && leaderId && typeof leaderId === 'object') {
+      patch = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     const p = patch || {};
@@ -1013,6 +1023,10 @@
    * 返回 {ok:true, laneId, fuelCost, days, arriveDay} 或 {ok:false, reason}。
    */
   W.jump = function (leaderId, toSystemId) {
+    if (toSystemId === undefined && typeof leaderId === 'string' && S.map.systems[leaderId] && !S.leaders[leaderId]) {
+      toSystemId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1032,8 +1046,8 @@
       return { ok: false, reason: 'blockaded', by: lane.blockedBy };
     }
     let cost = lane.fuel;
-    const ft = LEADER_DEF[l.id].finalTech;
-    if (l.tech.final && ft && ft.fuelFactor) cost = Math.max(1, Math.ceil(cost * ft.fuelFactor));
+    const factor = finalMultiplier(l, 'fuelFactor');
+    if (factor !== 1) cost = Math.max(1, Math.ceil(cost * factor));
     if (ship.fuel < cost) return { ok: false, reason: 'no_fuel', need: cost, fuel: ship.fuel };
     ship.fuel -= cost;
     const days = Math.max(1, lane.days);
@@ -1069,6 +1083,18 @@
   }
 
   W.enterSystem = function (leaderId, systemId) {
+    if (systemId === undefined) {
+      if (typeof leaderId === 'string' && S.map.systems[leaderId] && !S.leaders[leaderId]) {
+        systemId = leaderId;
+        leaderId = S.playerId;
+      } else if (typeof leaderId === 'string' && S.leaders[leaderId]) {
+        systemId = S.leaders[leaderId].ship.system;
+      } else if (leaderId === undefined || leaderId === null) {
+        leaderId = S.playerId;
+        const pl0 = S.leaders[S.playerId];
+        systemId = pl0 ? pl0.ship.system : null;
+      }
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1091,6 +1117,10 @@
    * W.scan(leaderId, systemId?) 第二个参数可显式指定已访问的星系。
    */
   W.scan = function (leaderId, systemId) {
+    if (systemId === undefined && typeof leaderId === 'string' && S.map.systems[leaderId] && !S.leaders[leaderId]) {
+      systemId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1152,6 +1182,10 @@
     return getResources(actor(leaderId));
   };
   W.addResources = function (leaderId, items) {
+    if (items === undefined && leaderId && typeof leaderId === 'object') {
+      items = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     const list = dss && dss.item ? dss.item.demand(items) : clone(items || {});
@@ -1220,6 +1254,10 @@
 
   /** 补充燃料：从己方库存按 1 能量块 = 1 燃料加注（世界层抽象；不模拟燃料运输）。 */
   W.refuel = function (leaderId, n) {
+    if (n === undefined && typeof leaderId === 'number') {
+      n = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1259,6 +1297,34 @@
   W.colonyOfBlock = function (block) {
     const c = colonyByBlock(block);
     return c ? clone(c) : null;
+  };
+  /**
+   * 可选集成点：把某领袖的母港殖民地改绑到指定 R1 区块（默认 station_core）。
+   * base/UI 若按领袖 homePort 改做行星地表/残骸母港，请在 R1 场景建好后调用本函数；
+   * 若新块已有虫洞核心会自动标记 hasCore；opts.hasCore 可显式指定。不移动 R1 建筑/物品。
+   */
+  W.bindHomeBlock = function (leaderId, blockId, opts) {
+    requireStarted();
+    const l = requireLeader(actor(leaderId));
+    const o = opts || {};
+    if (!l.homeColony || !S.colonies[l.homeColony]) return { ok: false, reason: 'no_home_colony' };
+    if (!blockId || typeof blockId !== 'string') return { ok: false, reason: 'no_block' };
+    if (!S.flags.r1 || !dss.place || typeof dss.place.has !== 'function' || !dss.place.has(blockId)) {
+      return { ok: false, reason: 'no_r1_block' };
+    }
+    for (const cid of Object.keys(S.colonies)) {
+      const c = S.colonies[cid];
+      if (c.block === blockId && c.id !== l.homeColony && c.owner === l.id) {
+        return { ok: false, reason: 'block_in_use', colonyId: c.id };
+      }
+    }
+    const home = S.colonies[l.homeColony];
+    home.block = blockId;
+    home.coreLost = false;
+    if (typeof o.hasCore === 'boolean') home.hasCore = o.hasCore;
+    else if (dss.wormhole && typeof dss.wormhole.coreOf === 'function' && dss.wormhole.coreOf(blockId)) home.hasCore = true;
+    fire('r2_world_home_block', { leaderId: l.id, colonyId: home.id, block: blockId, hasCore: home.hasCore, day: today() });
+    return { ok: true, colony: clone(home) };
   };
   W.coreCount = function (leaderId) {
     return coreCount(requireLeader(actor(leaderId)).id);
@@ -1333,8 +1399,8 @@
       colony.abandoned = false;
       colony.hasCore = false;
       colony.coreLost = false;
-      colony.block = isPlayerCre ? block : null;
-      colony.kind = 'outpost';
+      colony.block = isPlayerCre ? (colony.block || block) : null;
+      colony.kind = colony.kind === 'home' ? 'home' : 'outpost';
       colony.settledDay = today();
       colony.terminalId = null;
       if (!l.colonies.includes(colony.id)) l.colonies.push(colony.id);
@@ -1366,6 +1432,10 @@
 
   /** 登陆/殖民：在可殖民行星建立本地前哨（不占核心；建虫洞核心后并入网络）。玩家会登记一个 R1 available 地块。 */
   W.land = function (leaderId, poiId) {
+    if (poiId === undefined && typeof leaderId === 'string' && S.pois[leaderId]) {
+      poiId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     const poi = S.pois[poiId];
@@ -1421,6 +1491,10 @@
 
   /** 拾取数据库核心：需舰船在核心所在星系且货舱有空位；神龛核心还需已发现该 POI（扫描/同盟共享）。 */
   W.pickupCore = function (leaderId, coreId) {
+    if (coreId === undefined && typeof leaderId === 'string' && S.cores[leaderId]) {
+      coreId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1447,6 +1521,10 @@
 
   /** 存入终端：需终端已建成且舰船与终端同星系；存满 5 个开始/重置倒计时。 */
   W.depositCore = function (leaderId, coreId) {
+    if (coreId === undefined && typeof leaderId === 'string' && S.cores[leaderId]) {
+      coreId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     if (l.eliminated) return { ok: false, reason: 'eliminated' };
@@ -1738,6 +1816,10 @@
     return { ok: true, changed, tech: clone(l.tech), projects: clone(l.projects) };
   }
   W.syncTech = function (leaderId, info) {
+    if (info === undefined && leaderId && typeof leaderId === 'object') {
+      info = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     return syncTechInternal(l, info);
@@ -1755,6 +1837,10 @@
     return def ? clone(def.finalTech) : null;
   };
   W.unlockProject = function (leaderId, projectId) {
+    if (projectId === undefined && (leaderId === 'industry' || leaderId === 'exploration' || leaderId === 'explore') && !S.leaders[leaderId]) {
+      projectId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const l = requireLeader(actor(leaderId));
     const p = projectId === 'explore' ? 'exploration' : projectId;
@@ -1817,14 +1903,29 @@
         for (const k of Object.keys(got)) if (got[k]) nodes.push(k);
       }
     }
+    let techState = null;
+    if (typeof T.getState === 'function') {
+      techState = safeCall(function () { return T.getState(); });
+      if (techState && typeof techState === 'object' && techState.nodes) {
+        if (Array.isArray(techState.nodes)) nodes.push.apply(nodes, techState.nodes);
+        else {
+          for (const k of Object.keys(techState.nodes)) if (techState.nodes[k]) nodes.push(k);
+        }
+      }
+    }
     let tier = null;
     if (typeof T.tier === 'function') {
       const t = safeCall(function () { return T.tier(); });
       if (Number.isInteger(t)) tier = t;
+    } else if (typeof T.getTier === 'function') {
+      const t2 = safeCall(function () { return T.getTier(); });
+      if (Number.isInteger(t2)) tier = t2;
     } else if (typeof T.tier === 'number') {
       tier = T.tier;
     } else if (T.state && Number.isInteger(T.state.tier)) {
       tier = T.state.tier;
+    } else if (techState && Number.isInteger(techState.tier)) {
+      tier = techState.tier;
     }
     if (Number.isInteger(tier)) {
       const t = Math.max(1, Math.min(5, tier));
@@ -1858,6 +1959,20 @@
       if (typeof n === 'string' && !l.tech.nodes[n]) {
         l.tech.nodes[n] = true;
         changed = true;
+      }
+    }
+    // 可选集成：tech 暴露 hasShip 时，舰船造好后自动激活世界层舰船（只在未激活且未被击毁时；重建由 tech/space 调 enableShip）
+    if (!l.ship.active && !l.ship.destroyed) {
+      let hasShip = false;
+      if (typeof T.hasShip === 'function') {
+        const v = safeCall(function () { return T.hasShip(); });
+        hasShip = v === true || !!(v && typeof v === 'object');
+      } else if (T.state && T.state.ship && (T.state.ship.built === true || T.state.ship.active === true)) {
+        hasShip = true;
+      }
+      if (hasShip) {
+        const er = enableShip(l.id, {});
+        if (er.ok) changed = true;
       }
     }
     const before = JSON.stringify([l.tech.final, l.projects, l.tech.unique]);
@@ -1902,6 +2017,10 @@
   W.borrowedTechs = W.borrowedTech;
   /** 是否拥有或可借用某科技节点（tech 可在查询解锁时调用）。 */
   W.hasTech = function (leaderId, nodeId) {
+    if (nodeId === undefined && typeof leaderId === 'string' && !S.leaders[leaderId]) {
+      nodeId = leaderId;
+      leaderId = S.playerId;
+    }
     requireLeader(actor(leaderId));
     if (typeof nodeId !== 'string') throw new TypeError('[R2.world] hasTech 的 nodeId 须为字符串');
     const l = requireLeader(actor(leaderId));
@@ -2211,9 +2330,19 @@
     return { ok: false, reason: 'bad_side' };
   }
   W.marketBuy = function (leaderId, itemId, qty) {
+    if (qty === undefined && typeof leaderId === 'string' && MARKET_GOODS[leaderId]) {
+      qty = itemId;
+      itemId = leaderId;
+      leaderId = S.playerId;
+    }
     return marketTrade(actor(leaderId), itemId, qty, 'buy');
   };
   W.marketSell = function (leaderId, itemId, qty) {
+    if (qty === undefined && typeof leaderId === 'string' && MARKET_GOODS[leaderId]) {
+      qty = itemId;
+      itemId = leaderId;
+      leaderId = S.playerId;
+    }
     return marketTrade(actor(leaderId), itemId, qty, 'sell');
   };
 
@@ -2279,6 +2408,10 @@
    * 否则退化为世界层抽象建造（扣世界层资源，terminalBuildDays 天建成）。每领袖最多 1 座。
    */
   W.buildTerminal = function (leaderId, colonyId) {
+    if (colonyId === undefined && typeof leaderId === 'string' && S.colonies[leaderId]) {
+      colonyId = leaderId;
+      leaderId = S.playerId;
+    }
     requireStarted();
     const id = actor(leaderId);
     const l = requireLeader(id);
@@ -2702,6 +2835,10 @@
    * 攻击力≈防御力→攻方胜；否则被击退；攻击力不足防御的一半→攻方舰毁。胜利时先毁终端（核心掉落），其次毁核心。
    */
   W.attackColony = function (attackerId, colonyId) {
+    if (colonyId === undefined && typeof attackerId === 'string' && S.colonies[attackerId]) {
+      colonyId = attackerId;
+      attackerId = S.playerId;
+    }
     requireStarted();
     const a = requireLeader(attackerId);
     const col = S.colonies[colonyId];
@@ -2863,6 +3000,11 @@
     col.abandoned = false;
     col.coreLost = false;
     col.kind = col.kind === 'home' ? 'home' : 'outpost';
+    if (l.id === S.playerId) {
+      const poi0 = S.pois[col.poiId];
+      const b0 = ensurePlayerPlace(poi0);
+      if (b0 && !col.block) col.block = b0;
+    }
     col.settledDay = today();
     col.defenseBonus = 0;
     col.terminalId = null;
@@ -3409,7 +3551,7 @@
   }
 
   // 每领袖最多 1 座终端：包裹 dss.build.place，只拦 database_terminal；带幂等标记，不递归、不影响其他建筑。
-  if (dss.build && typeof dss.build.place === 'function' && !dss.build.place.__r2WorldWrapped) {
+  if (dss.build && typeof dss.build.place === 'function' && !dss.build.place.__r2WorldWrapped && !W._placeWrapped) {
     const originalPlace = dss.build.place;
     const wrappedPlace = function (block, type, x, y, opts) {
       if (S.started && type === 'database_terminal') {
@@ -3421,6 +3563,7 @@
       return originalPlace.apply(this, arguments);
     };
     wrappedPlace.__r2WorldWrapped = true;
+    W._placeWrapped = true;
     try {
       dss.build.place = wrappedPlace;
     } catch (err) {
@@ -3521,6 +3664,58 @@
   W.playerEnabled = function () {
     const l = getLeader(S.playerId);
     return !!(l && l.ship.active);
+  };
+  /** 封锁航道：己方舰船须在航道任一端星系；被封锁航道对非盟友（封锁者自身除外）不可通行。 */
+  W.blockadeLane = function (leaderId, laneId, on) {
+    requireStarted();
+    const l = requireLeader(actor(leaderId));
+    const lane = S.map.lanes[laneId];
+    if (!lane) return { ok: false, reason: 'no_lane' };
+    if (!l.ship.active || l.ship.jumping) return { ok: false, reason: 'no_ship' };
+    if (l.ship.system !== lane.a && l.ship.system !== lane.b) return { ok: false, reason: 'not_here' };
+    if (on) {
+      lane.blockedBy = l.id;
+    } else if (lane.blockedBy === l.id) {
+      lane.blockedBy = null;
+    } else {
+      return { ok: false, reason: 'not_owner' };
+    }
+    fire('r2_world_blockade', { leaderId: l.id, laneId, on: !!on, blockedBy: lane.blockedBy });
+    return { ok: true, lane: clone(lane) };
+  };
+  /** 外交页面轻量视图：只含已见过的领袖（含盟友共享视野见到的）、关系、待处理提案。 */
+  W.diplomacyView = function (leaderId) {
+    const id = actor(leaderId);
+    requireLeader(id);
+    const met = W.visibleLeaders(id);
+    const leaders = met.map(function (other) {
+      const o = getLeader(other);
+      return {
+        id: o.id,
+        name: o.name,
+        culture: o.culture,
+        cultureName: o.cultureName,
+        imageId: o.imageId,
+        relation: relationStatus(id, other),
+        sinceDay: relationRecord(id, other).sinceDay,
+        power: powerScore(other),
+        eliminated: !!o.eliminated,
+      };
+    });
+    return {
+      leaderId: id,
+      available: hasCommStation(id),
+      hasCommStation: hasCommStation(id),
+      leaders,
+      proposals: clone(S.proposals.filter(function (p) { return p.status === 'pending' && p.to === id; })),
+      relations: W.relations(id),
+    };
+  };
+  W.marketAvailable = function (leaderId) {
+    return hasCommStation(actor(leaderId));
+  };
+  W.metLeaders = function (leaderId) {
+    return W.visibleLeaders(leaderId);
   };
   W.inspector = function () {
     return {

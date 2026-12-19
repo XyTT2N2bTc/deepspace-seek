@@ -182,6 +182,16 @@ R2.worldData = {
   ],
 };
 
+// 给领袖定义补别名：portrait/marker/color 均用领袖图像 ID；home 为母港类型别名。
+(function addLeaderAliases() {
+  for (const l of R2.worldData.leaders) {
+    l.portrait = l.imageId;
+    l.marker = l.markerId;
+    l.color = l.colorId;
+    l.home = l.homePort;
+  }
+})();
+
 // 载入期兜底物品定义：base 已登记时不动（避免覆盖 base 的数值）；base 未加载时保证市场/终端/工业能真实结算。
 // 这不是 base 的替代品：base 之后仍可用自己的属性重新 register 覆盖。
 (function registerFallbackItems() {

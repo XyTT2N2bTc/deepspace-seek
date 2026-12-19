@@ -502,3 +502,111 @@ test('R1 集成：玩家真实建造 database_terminal、扣 R1 核心材料、�
   assert.equal(W.terminal('deepseek').built, true, '终端应在 R1 工期结束时建成');
   assert.equal(fx.logs.error.length, 0);
 });
+
+test('登陆殖民：可殖民行星建立前哨；气体巨行星不可登陆', () => {
+  const g = newGame('deepseek', 2, 1401);
+  const { W } = g;
+  W.enableShip('deepseek', { fuel: 5 });
+  const target = W.cores().length && Object.values(W.map().pois).find((p) => p.kind === 'planet' && !p.colonyId && !p.homeLeaderId && p.planetType !== 'gas');
+  assert.ok(target, '应有可殖民的空行星');
+  shipAt(W, 'deepseek', target.systemId);
+  assert.equal(W.enterSystem('deepseek', target.systemId).ok, true);
+  const land = W.land('deepseek', target.id);
+  assert.equal(land.ok, true, JSON.stringify(land));
+  assert.equal(land.colony.owner, 'deepseek');
+  assert.equal(land.colony.hasCore, false, '前哨不占核心');
+  assert.ok(W.colonies('deepseek').some((c) => c.id === land.colony.id));
+  // 同一行星再次登陆：已归属自己
+  assert.equal(W.land('deepseek', target.id).reason, 'already_here');
+  // 气体巨行星不可登陆
+  const gas = Object.values(W.map().pois).find((p) => p.kind === 'planet' && p.planetType === 'gas' && !p.colonyId);
+  if (gas) {
+    shipAt(W, 'deepseek', gas.systemId);
+    W.enterSystem('deepseek', gas.systemId);
+    assert.equal(W.land('deepseek', gas.id).reason, 'not_landable');
+  }
+});
+
+test('舰毁：核心掉落原地，任何领袖的舰船都可拾取', () => {
+  const g = newGame('deepseek', 2, 1501);
+  const { W } = g;
+  W.enableShip('deepseek', { fuel: 5 });
+  const pick = grabCore(W, 'deepseek', 'db_core_1');
+  assert.equal(pick.ok, true);
+  const sysId = W.core('db_core_1').systemId;
+  W.destroyShip('deepseek');
+  const dropped = W.core('db_core_1');
+  assert.equal(dropped.location, 'loose');
+  assert.equal(dropped.holder, null);
+  assert.equal(dropped.systemId, sysId);
+  // 另一个领袖的舰船到达该星系即可拾取
+  const aiId = W.activeLeaders().find((id) => id !== 'deepseek');
+  assert.equal(W.enableShip(aiId, { fuel: 5 }).ok, true);
+  W.syncShip(aiId, { system: sysId });
+  assert.equal(W.enterSystem(aiId, sysId).ok, true);
+  const pickedByAi = W.pickupCore(aiId, 'db_core_1');
+  assert.equal(pickedByAi.ok, true, JSON.stringify(pickedByAi));
+  assert.equal(W.core('db_core_1').holder, aiId);
+  assert.equal(W.ship(aiId).cargo.db_core, 1);
+});
+
+test('AI 主动攻击：玩家舰船不在场时，敌对 AI 按抽象属性结算并毁掉玩家核心', () => {
+  const g = newGame('deepseek', 2, 1601);
+  const { W, dss } = g;
+  const aiId = W.activeLeaders().find((id) => id !== 'deepseek');
+  const playerHome = W.leader('deepseek').homeSystem;
+  // 双方舰船先在 AI 母星系见面，再让玩家舰船离开母星系
+  W.enableShip('deepseek', { fuel: 5 });
+  assert.equal(W.enableShip(aiId, { fuel: 5 }).ok, true);
+  const aiHome = W.leader(aiId).homeSystem;
+  shipAt(W, 'deepseek', aiHome);
+  assert.equal(W.enterSystem('deepseek', aiHome).ok, true);
+  assert.ok(W.visibleLeaders('deepseek').includes(aiId), '应见到 AI 领袖');
+  W.grantCommStation('deepseek');
+  W.grantCommStation(aiId);
+  assert.equal(W.declareWar('deepseek', aiId).ok, true);
+  // AI 舰船被放到玩家母星系（模拟其抵达）；玩家舰船停在 AI 母星系（不在场）
+  shipAt(W, aiId, playerHome);
+  const def = W.colonyDefense(W.homeColony('deepseek').id);
+  assert.ok(def > 0);
+  dss.time.advance(1);
+  const win = W.winner();
+  assert.ok(win, '玩家失去唯一核心后应判定征服胜利');
+  assert.equal(win.line, 'conquest');
+  assert.equal(win.leaderId, aiId);
+  assert.equal(W.leader('deepseek').eliminated, true);
+});
+
+test('外交提案：AI 向玩家发结盟/求和提案，玩家回应后生效', () => {
+  const g = newGame('deepseek', 8, 1701);
+  const { W } = g;
+  W.enableShip('deepseek', { fuel: 5 });
+  const claude = W.leader('claude');
+  shipAt(W, 'deepseek', claude.homeSystem);
+  assert.equal(W.enterSystem('deepseek', claude.homeSystem).ok, true);
+  W.grantCommStation('deepseek');
+  W.grantCommStation('claude');
+  const offer = W.offerAlliance('claude', 'deepseek');
+  assert.equal(offer.ok, true, JSON.stringify(offer));
+  assert.equal(offer.pending, true);
+  assert.ok(offer.proposalId);
+  assert.ok(W.proposals('deepseek').some((p) => p.id === offer.proposalId && p.kind === 'alliance'));
+  const accepted = W.respondProposal(offer.proposalId, true);
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.accepted, true);
+  assert.equal(W.relation('deepseek', 'claude').status, 'ally');
+  assert.equal(W.proposals('deepseek').some((p) => p.id === offer.proposalId), false);
+  // 宣战后 AI 求和 -> 玩家接受
+  assert.equal(W.declareWar('deepseek', 'claude').ok, true);
+  const peace = W.offerPeace('claude', 'deepseek');
+  assert.equal(peace.ok, true, JSON.stringify(peace));
+  assert.equal(peace.pending, true);
+  const acceptedPeace = W.respondProposal(peace.proposalId, true);
+  assert.equal(acceptedPeace.ok, true);
+  assert.equal(W.relation('deepseek', 'claude').status, 'neutral');
+  // 外交视图只列已见领袖，且 available 反映通讯站
+  const view = W.diplomacyView('deepseek');
+  assert.equal(view.available, true);
+  assert.ok(view.leaders.some((x) => x.id === 'claude'));
+  for (const x of view.leaders) assert.ok(W.visibleLeaders('deepseek').includes(x.id));
+});
