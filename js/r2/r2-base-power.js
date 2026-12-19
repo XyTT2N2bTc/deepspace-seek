@@ -6,23 +6,27 @@
 //   - 月初（month 事件）结算“即将开始的这个月”的预算：发电＝电网内已建成且在工作的 powerGen 之和；
 //     用电＝电网内在运行的耗电建筑的 powerUse 之和。“在运行”＝已建成且没有除 power 外的停工原因，
 //     且满足其一：powerAlways（炮塔/屏障/计算阵列/扫描阵列/通讯站/终端）、有进行中的作业、或自动循环对该建筑开启（默认开启）。
-//     供能顺序：本月发电 → 各用电建筑自带储电（obj.power）→ 网内电池（battery=true 的已建成且在工作建筑）；
+//     供能顺序：本月发电 → 电网内建筑自带储电（obj.power，powerCap>0 且非电池建筑）→ 网内电池（battery=true 的已建成且在工作建筑）；
 //     总供给不足则整个电网本月停工（给电网内全部耗电建筑设 stop.power，不动储电）；下月重新预算，避免“停一月、开一月”的振荡。
-//     发电余量充进网内电池（受 powerCap 限制）。不在任何电网内的耗电建筑每月设 stop.power（无电可用）。
-//   - 电网本月停工时不执行打包/解包与激光输电（不抽走电池里的电）。
-//   - 解包：解包机（unpack>0，已建成且在工作）每月最多 unpack 次，每次从本区块核心容器取 1 能量块 → 网内电池 +unpackYield(900)
-//     （电池放不下就停手）；打包：打包机（pack>0）每月最多 pack 次，每次从网内电池扣 packCost(1100) → 本区块核心容器 +1 能量块（核心放不下就停手）。
+//     发电余量先充电网内建筑自带储电（各建筑之间轮流充，最多充到各自 powerCap），充不完的再进网内电池（受 powerCap 限制）。
+//     这样只靠 T1 太阳能、没有 T2 电池时，研究站/装配厂等也能靠自带缓冲运行；电池是额外扩容，不是唯一可用池。
+//     不在任何电网内的耗电建筑每月设 stop.power（无电可用）。
+//   - 电网本月停工时不执行打包/解包与激光输电（不抽走储电）。
+//   - 解包：解包机（unpack>0，已建成且在工作）每月最多 unpack 次，每次从本区块核心容器取 1 能量块 → 先充网内电池、再充建筑自带储电，共 +unpackYield(900)
+//     （都放不下就停手）；打包：打包机（pack>0）每月最多 pack 次，每次先扣电网内建筑自带储电、再扣网内电池，共 packCost(1100) → 本区块核心容器 +1 能量块（核心放不下就停手）。
 //     打包/解包不需要额外耗电（powerUse 为 0）。
 //   - 激光：激光发射站（laserRate>0，已建成且在工作，所在块带 vacuum 标签）每月把至多 laserRate 电从本块网内电池送到
 //     同一天体（block.parent 相同）其它已开、带 vacuum 标签区块的电池（不损耗，只能充进接收方电池）；无手动选目标，按区块登记顺序自动送。
-//   - 建筑自带储电缓冲（powerCap 1000/2000）是保守缺省，供“先吃自带储电”和 DS 娘手动充电（avatar.discharge）。
+//   - 建筑自带储电缓冲（powerCap 1000/2000）是保守缺省，供“先吃自带储电”、月度余电自充和 DS 娘手动充电（avatar.discharge）。
+//   - 开工单次耗电：某建筑自己的自带储电 → 同一电网其它建筑的自带储电 → 电网电池（全有或全无）。
 // [公开 API]
 //   R2.base.power.gridsOf(block)、gridOfAddr(block,x,y)、blockStatus(block)、status(block?)、settle(e)、settleBlock(block,e)、laserPass()、
-//   powerAvailable(amount?)、powerSpend(amount)、powerRefund(amount)、stored()、capacity()、packCost、unpackYield、last(block)
+//   powerAvailable(amount?)、powerSpend(amount)、powerRefund(amount)、stored()、capacity()、pool()、packCost、unpackYield、last(block)
 //   R2.base.powerStatus(block?)、R2.base.powerAvailable(amount?)、R2.base.powerSpend(amount)、R2.base.powerRefund(amount)、
 //   R2.base.powerLast(block)、R2.base.installPowerAdapter()
-//   powerAvailable(amount 省略)＝全局电池池当前储电总量；给 amount → boolean；powerSpend(amount) 全有或全无从全局电池池扣（boolean）；
-//   powerRefund(amount)→实际回充进电池的数量。启动（boot 事件）若有 R2.tech.setPowerAdapter 就注入 { available, spend, refund }。
+//   powerAvailable(amount 省略)＝全局可用储电总量（已开区块内已建成建筑的自带储电 + 电池储电）；给 amount → boolean；
+//   powerSpend(amount) 全有或全无从全局可用池扣（先建筑自带储电、再电池；boolean）；powerRefund(amount)→实际回充进池的数量（先建筑自带储电、再电池）。
+//   启动（boot 事件）若有 R2.tech.setPowerAdapter 就注入 { available, spend, refund }。
 // [依赖] 运行期用 dss.build、dss.item、dss.wormhole、dss.place（标签/父级）、dss.time、dss.cfg.*；自动循环/研究等级通过 R2.base.auto / R2.base.state 运行时读取。
 //   载入期只挂钩子；不碰 document/window/localStorage。
 // [存档] 不新开提供者；月度快照写进 R2.base.state.power.last（由 start 文件的 r2_base 存档携带）。电池电量与 stop.power 随建筑状态存世界树。
@@ -285,18 +289,95 @@
   };
 
   /**
-   * 电网内运行中耗电建筑的自带储电之和。
+   * 电网内可储电的非电池建筑（自带储电缓冲 powerCap>0，例如研究站/装配厂/船坞/炮塔等），按列表顺序。
+   * @param {any} grid
+   * @returns {any[]}
+   */
+  R2.base.power._gridBufferBuildings = function (grid) {
+    return grid.buildings.filter((e) => dss.build.known(e.type) && R2.base.power._f(e.type, 'battery') !== true && R2.base.power._f(e.type, 'powerCap') > 0);
+  };
+
+  /**
+   * 电网内建筑自带储电之和（所有 powerCap>0 的非电池建筑）。
    * @param {any} grid
    * @returns {number}
    */
   R2.base.power._buffersOf = function (grid) {
     let total = 0;
-    for (const c of grid.buildings) {
-      if (R2.base.power._operating(c)) {
-        total += c.obj.power || 0;
-      }
+    for (const c of R2.base.power._gridBufferBuildings(grid)) {
+      total += c.obj.power || 0;
     }
     return total;
+  };
+
+  /**
+   * 电网内建筑自带储电的剩余容量之和。
+   * @param {any} grid
+   * @returns {number}
+   */
+  R2.base.power._bufferRoomOf = function (grid) {
+    let room = 0;
+    for (const c of R2.base.power._gridBufferBuildings(grid)) {
+      room += Math.max(0, R2.base.power._f(c.type, 'powerCap') - (c.obj.power || 0));
+    }
+    return room;
+  };
+
+  /**
+   * 把电轮流充进电网内各建筑的自带储电（fair round-robin，最多充到各自 powerCap），返回实充量。
+   * @param {any} grid
+   * @param {number} amount
+   * @returns {number}
+   */
+  R2.base.power._chargeGridBuffers = function (grid, amount) {
+    const targets = R2.base.power._gridBufferBuildings(grid);
+    let left = amount;
+    let guard = 0;
+    while (left > 0 && targets.length > 0 && guard < 100000) {
+      guard += 1;
+      let moved = false;
+      for (const b of targets) {
+        if (left <= 0) {
+          break;
+        }
+        const cap = R2.base.power._f(b.type, 'powerCap');
+        const room = cap - (b.obj.power || 0);
+        if (room <= 0) {
+          continue;
+        }
+        const share = Math.min(room, Math.max(1, Math.ceil(left / targets.length)));
+        const got = dss.build.charge(R2.base.power._addr(b), share);
+        if (got > 0) {
+          left -= got;
+          moved = true;
+        }
+      }
+      if (!moved) {
+        break;
+      }
+    }
+    return amount - left;
+  };
+
+  /**
+   * 从电网内建筑的自带储电取电：优先取“正在运行”的耗电建筑自己的缓冲，再取其它建筑的缓冲；返回实取量。
+   * @param {any} grid
+   * @param {number} amount
+   * @returns {number}
+   */
+  R2.base.power._drainGridBuffers = function (grid, amount) {
+    const all = R2.base.power._gridBufferBuildings(grid);
+    const first = all.filter((c) => R2.base.power._operating(c));
+    const rest = all.filter((c) => !R2.base.power._operating(c));
+    let left = amount;
+    for (const c of first.concat(rest)) {
+      if (left <= 0) {
+        break;
+      }
+      const got = dss.build.drain(R2.base.power._addr(c), Math.min(left, c.obj.power || 0));
+      left -= got;
+    }
+    return amount - left;
   };
 
   /**
@@ -350,7 +431,8 @@
   };
 
   /**
-   * 对某电网执行能量解包、打包（电网未停工才调用）。先解包（把能量块变成电池里的电），再打包（把电池里的电变成能量块）。
+   * 对某电网执行能量解包、打包（电网未停工才调用）。先解包（能量块 → 电网储电：先电池、再建筑自带储电），
+   * 再打包（电网储电 → 能量块：先建筑自带储电、再电池）。
    * @param {string} block
    * @param {any} grid
    * @param {any[]} batteries
@@ -374,12 +456,14 @@
         if (!box || dss.item.count(box, energy) < 1) {
           break;
         }
-        const room = batteries.reduce((n, b) => n + Math.max(0, R2.base.power._f(b.type, 'powerCap') - (b.obj.power || 0)), 0);
+        const batteryRoom = batteries.reduce((n, b) => n + Math.max(0, R2.base.power._f(b.type, 'powerCap') - (b.obj.power || 0)), 0);
+        const room = batteryRoom + R2.base.power._bufferRoomOf(grid);
         if (room < yieldPer) {
           break;
         }
         dss.item.remove(box, energy, 1);
-        const charged = R2.base.power._chargeBatteries(batteries, yieldPer);
+        const chargedToBattery = R2.base.power._chargeBatteries(batteries, yieldPer);
+        const charged = chargedToBattery + (chargedToBattery < yieldPer ? R2.base.power._chargeGridBuffers(grid, yieldPer - chargedToBattery) : 0);
         if (charged < yieldPer) {
           console.error('[R2.base] 解包充电不足：' + charged + ' / ' + yieldPer + '（' + block + '）');
         }
@@ -395,7 +479,7 @@
         continue;
       }
       for (let i = 0; i < max; i += 1) {
-        const have = batteries.reduce((n, b) => n + (b.obj.power || 0), 0);
+        const have = batteries.reduce((n, b) => n + (b.obj.power || 0), 0) + R2.base.power._buffersOf(grid);
         if (have < R2.base.power.packCost) {
           break;
         }
@@ -403,11 +487,22 @@
         if (!box || dss.item.space(box, energy) < 1) {
           break;
         }
-        R2.base.power._drainBatteries(batteries, R2.base.power.packCost);
+        let paid = R2.base.power._drainGridBuffers(grid, R2.base.power.packCost);
+        if (paid < R2.base.power.packCost) {
+          paid += R2.base.power._drainBatteries(batteries, R2.base.power.packCost - paid);
+        }
+        if (paid < R2.base.power.packCost) {
+          // 理论上前面的 have 检查保证够；万一不够就把已扣的退回
+          R2.base.power._chargeBatteries(batteries, paid);
+          break;
+        }
         const rest = dss.item.add(box, energy, 1);
         if (rest > 0) {
-          // 理论上前面的 space 检查保证放得下；万一放不下就把电退回电池
-          R2.base.power._chargeBatteries(batteries, R2.base.power.packCost);
+          // 理论上前面的 space 检查保证放得下；万一放不下就把电退回（先建筑自带储电、再电池）
+          const back = R2.base.power._chargeGridBuffers(grid, R2.base.power.packCost);
+          if (back < R2.base.power.packCost) {
+            R2.base.power._chargeBatteries(batteries, R2.base.power.packCost - back);
+          }
           break;
         }
         packed += 1;
@@ -544,16 +639,7 @@
         const genUsed = Math.min(gen, remaining);
         remaining -= genUsed;
         if (remaining > 0) {
-          for (const c of g.buildings) {
-            if (remaining <= 0) {
-              break;
-            }
-            if (!R2.base.power._operating(c)) {
-              continue;
-            }
-            const got = dss.build.drain(R2.base.power._addr(c), Math.min(remaining, c.obj.power || 0));
-            remaining -= got;
-          }
+          remaining -= R2.base.power._drainGridBuffers(g, remaining);
         }
         if (remaining > 0) {
           remaining -= R2.base.power._drainBatteries(batteries, remaining);
@@ -561,16 +647,19 @@
         if (remaining > 0) {
           gridFailed = true;
         }
-        // 发电余量充进电池
-        const leftover = gen - genUsed;
-        if (leftover > 0) {
-          R2.base.power._chargeBatteries(batteries, leftover);
-        }
         if (!gridFailed) {
           for (const c of g.buildings) {
             if (R2.base.power._isConsumer(c) && c.obj.stop && c.obj.stop.power) {
               dss.build.setStop(R2.base.power._addr(c), 'power', false);
             }
+          }
+        }
+        // 发电余量：先充电网内各建筑的自带储电（轮流充到 powerCap），充不完的再进电池
+        const leftover = gen - genUsed;
+        if (leftover > 0) {
+          const rest = leftover - R2.base.power._chargeGridBuffers(g, leftover);
+          if (rest > 0) {
+            R2.base.power._chargeBatteries(batteries, rest);
           }
         }
       }
@@ -704,7 +793,7 @@
     return { day, year: Number.isInteger(payload.year) ? payload.year : 0, month: Number.isInteger(payload.month) ? payload.month : 0, blocks, lasers };
   };
 
-  // ===================== 全局电池池（给 tech 的研究耗电 / 其它全局开销） =====================
+  // ===================== 全局可用电力池（给 tech 的研究耗电 / 其它全局开销） =====================
 
   /**
    * 所有已开区块里已建成且在工作的电池（按区块登记顺序、区块内按列表顺序）。
@@ -727,23 +816,145 @@
   };
 
   /**
-   * 全局电池池当前储电总量。
+   * 全局可用储电：所有已开区块内已建成建筑的自带储电缓冲（非电池、powerCap>0）与电池（battery=true）。
+   * 不要求建筑在电网内或正在工作：储存在建筑里的电就是可用的电。
+   * @returns {{ buffers: any[], batteries: any[] }}
+   */
+  R2.base.power._energyStores = function () {
+    const buffers = [];
+    const batteries = [];
+    for (const block of dss.place.list({ kind: 'block' })) {
+      if (dss.place.state(block) !== 'open') {
+        continue;
+      }
+      for (const e of R2.base.power._built(block)) {
+        if (!dss.build.known(e.type)) {
+          continue;
+        }
+        if (R2.base.power._f(e.type, 'battery') === true) {
+          batteries.push(e);
+        } else if (R2.base.power._f(e.type, 'powerCap') > 0) {
+          buffers.push(e);
+        }
+      }
+    }
+    return { buffers, batteries };
+  };
+
+  /**
+   * 全局可用储电总量（建筑自带储电 + 电池）。
    * @returns {number}
    */
   R2.base.power.stored = function () {
-    return R2.base.power._allBatteries().reduce((n, b) => n + (b.obj.power || 0), 0);
+    const s = R2.base.power._energyStores();
+    let n = 0;
+    for (const e of s.buffers) {
+      n += e.obj.power || 0;
+    }
+    for (const e of s.batteries) {
+      n += e.obj.power || 0;
+    }
+    return n;
   };
 
   /**
-   * 全局电池池容量。
+   * 全局可用储电容量（建筑自带储电容量 + 电池容量）。
    * @returns {number}
    */
   R2.base.power.capacity = function () {
-    return R2.base.power._allBatteries().reduce((n, b) => n + R2.base.power._f(b.type, 'powerCap'), 0);
+    const s = R2.base.power._energyStores();
+    let n = 0;
+    for (const e of s.buffers) {
+      n += R2.base.power._f(e.type, 'powerCap');
+    }
+    for (const e of s.batteries) {
+      n += R2.base.power._f(e.type, 'powerCap');
+    }
+    return n;
   };
 
   /**
-   * 全局电力池可用量检查：给 amount → 是否够；不给 → 当前总量。
+   * 全局可用储电的构成。
+   * @returns {{ buffers: number, batteries: number, total: number }}
+   */
+  R2.base.power.pool = function () {
+    const s = R2.base.power._energyStores();
+    let buffers = 0;
+    let batteries = 0;
+    for (const e of s.buffers) {
+      buffers += e.obj.power || 0;
+    }
+    for (const e of s.batteries) {
+      batteries += e.obj.power || 0;
+    }
+    return { buffers, batteries, total: buffers + batteries };
+  };
+
+  /**
+   * 从全局池取电：先建筑自带储电、再电池；返回实取量。
+   * @param {number} amount
+   * @returns {number}
+   */
+  R2.base.power._spendPool = function (amount) {
+    const s = R2.base.power._energyStores();
+    let left = amount;
+    for (const e of s.buffers) {
+      if (left <= 0) {
+        break;
+      }
+      const got = dss.build.drain(R2.base.power._addr(e), Math.min(left, e.obj.power || 0));
+      left -= got;
+    }
+    for (const e of s.batteries) {
+      if (left <= 0) {
+        break;
+      }
+      const got = dss.build.drain(R2.base.power._addr(e), Math.min(left, e.obj.power || 0));
+      left -= got;
+    }
+    return amount - left;
+  };
+
+  /**
+   * 往全局池充电：先建筑自带储电（各建筑轮流充到各自 powerCap）、再电池；返回实充量。
+   * @param {number} amount
+   * @returns {number}
+   */
+  R2.base.power._refillPool = function (amount) {
+    const s = R2.base.power._energyStores();
+    const buffers = s.buffers;
+    let left = amount;
+    let guard = 0;
+    while (left > 0 && buffers.length > 0 && guard < 100000) {
+      guard += 1;
+      let moved = false;
+      for (const e of buffers) {
+        if (left <= 0) {
+          break;
+        }
+        const room = R2.base.power._f(e.type, 'powerCap') - (e.obj.power || 0);
+        if (room <= 0) {
+          continue;
+        }
+        const share = Math.min(room, Math.max(1, Math.ceil(left / buffers.length)));
+        const got = dss.build.charge(R2.base.power._addr(e), share);
+        if (got > 0) {
+          left -= got;
+          moved = true;
+        }
+      }
+      if (!moved) {
+        break;
+      }
+    }
+    if (left > 0) {
+      left -= R2.base.power._chargeBatteries(s.batteries, left);
+    }
+    return amount - left;
+  };
+
+  /**
+   * 全局可用电力池检查：给 amount → 是否够；不给 → 当前总量（建筑自带储电 + 电池）。
    * @param {number} [amount] 非负有限数
    * @returns {boolean | number}
    */
@@ -758,7 +969,7 @@
   };
 
   /**
-   * 从全局电池池扣电（全有或全无，按区块顺序扣）。够则扣并返回 true，不够返回 false 且不改任何电池。
+   * 从全局可用池扣电（全有或全无；先建筑自带储电、再电池）。够则扣并返回 true，不够返回 false 且不改任何储电。
    * @param {number} amount 非负整数
    * @returns {boolean}
    */
@@ -772,12 +983,12 @@
     if (R2.base.power.stored() < amount) {
       return false;
     }
-    const left = amount - R2.base.power._drainBatteries(R2.base.power._allBatteries(), amount);
+    const left = amount - R2.base.power._spendPool(amount);
     return left === 0;
   };
 
   /**
-   * 把电回充进全局电池池（受各电池 powerCap 限制，按区块顺序）；返回实际回充量。
+   * 把电回充进全局可用池（先建筑自带储电、再电池，各受 powerCap 限制）；返回实际回充量。
    * @param {number} amount 非负整数
    * @returns {number}
    */
@@ -788,14 +999,13 @@
     if (amount === 0) {
       return 0;
     }
-    const charged = R2.base.power._chargeBatteries(R2.base.power._allBatteries(), amount);
-    return charged;
+    return R2.base.power._refillPool(amount);
   };
 
   // ===================== 配方/作业的单次耗电（研究站每批 100..1600 电） =====================
 
   /**
-   * 某建筑能否支付一笔单次耗电（先自带储电，再所在电网电池；不在电网内就只有自带储电）。
+   * 某建筑能否支付一笔单次耗电（自带储电 → 同一电网其它建筑自带储电 → 电网电池；不在电网内就只有自带储电）。
    * @param {any} b 建筑记录
    * @param {number} amount 非负整数
    * @returns {boolean}
@@ -807,6 +1017,12 @@
     let total = b.obj && typeof b.obj.power === 'number' ? b.obj.power : 0;
     const hit = R2.base.power.gridOfAddr(b.block, b.x, b.y);
     if (hit) {
+      for (const c of R2.base.power._gridBufferBuildings(hit.grid)) {
+        if (c.block === b.block && c.x === b.x && c.y === b.y) {
+          continue;
+        }
+        total += c.obj.power || 0;
+      }
       for (const bat of R2.base.power._batteries(hit.grid)) {
         total += bat.obj.power || 0;
       }
@@ -815,7 +1031,7 @@
   };
 
   /**
-   * 支付一笔单次耗电：先扣建筑自带储电，再扣所在电网电池（全有或全无；成功返回 true）。
+   * 支付一笔单次耗电：先扣建筑自带储电，再扣同一电网其它建筑自带储电，最后扣电网电池（全有或全无；成功返回 true）。
    * @param {any} b 建筑记录
    * @param {number} amount 非负整数
    * @returns {boolean}
@@ -834,7 +1050,18 @@
     if (left > 0) {
       const hit = R2.base.power.gridOfAddr(b.block, b.x, b.y);
       if (hit) {
-        left -= R2.base.power._drainBatteries(R2.base.power._batteries(hit.grid), left);
+        for (const c of R2.base.power._gridBufferBuildings(hit.grid)) {
+          if (left <= 0) {
+            break;
+          }
+          if (c.block === b.block && c.x === b.x && c.y === b.y) {
+            continue;
+          }
+          left -= dss.build.drain(R2.base.power._addr(c), Math.min(left, c.obj.power || 0));
+        }
+        if (left > 0) {
+          left -= R2.base.power._drainBatteries(R2.base.power._batteries(hit.grid), left);
+        }
       }
     }
     return left === 0;
@@ -861,7 +1088,7 @@
   };
 
   /**
-   * 从全局电池池扣电（顶层别名，同 R2.base.power.powerSpend）。
+   * 从全局可用电力池扣电（顶层别名，同 R2.base.power.powerSpend）。
    * @param {number} amount
    * @returns {boolean}
    */
@@ -870,7 +1097,7 @@
   };
 
   /**
-   * 向全局电池池回充电（顶层别名，同 R2.base.power.powerRefund）。
+   * 向全局可用电力池回充电（顶层别名，同 R2.base.power.powerRefund）。
    * @param {number} amount
    * @returns {number}
    */
