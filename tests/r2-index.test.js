@@ -44,6 +44,7 @@ const scripts = [
   'js/r2/r2-starmap-ui.js',
   'js/r2/r2-space.js',
   'js/r2/r2-space-ui.js',
+  'js/r2/r2-gameover.js',
   'js/99-boot.js',
 ];
 const css = [
