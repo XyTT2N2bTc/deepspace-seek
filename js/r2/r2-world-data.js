@@ -36,6 +36,7 @@ R2.world.cfg = Object.assign({
   aiColonyCapBase: 3, // AI 殖民地上限 = base + tier
   aiCoreCapMax: 5,
   aiMarketBuyLimit: 10, // 每个市场周期每种物资最多买入数量
+  aiMarketIndustryBuyLimit: 150, // T5 工业包缺口项专用单周期买入限额（industry pending 时生效）
   aiMarketSellLimit: 10, // 每个市场周期每种物资最多卖出数量
   aiMarketEnergyReserve: 20, // 为 AI 采购时保留的真实能量块下限
   aiMarketSellReserve: 10, // needs 未列出的物资卖出时保留的安全库存

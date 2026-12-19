@@ -3646,7 +3646,7 @@
       const st = brain.status();
       return st && typeof st === 'object' ? st : null;
     } catch (err) {
-      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'buildings_read_failed', 'dss.build.list/isBuilt');
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'brain_status_failed', 'R2.aiBrain.status');
       return null;
     }
   }
@@ -3698,14 +3698,43 @@
         blockerNeeds[itemId] = (blockerNeeds[itemId] || 0) + qty;
       }
     }
-    // 1) 超过 needs 目标的库存（真实网络库存）按真实市场价卖出，单周期受限额约束。
+    // T5 工业胜利项目仍是世界层项目；只有真实 tech 解锁且项目未启动/未完成时，才把工业成本并入战略采购目标。
+    const industryCost = cfg.industryCost || {};
+    let industryPending = false;
+    try {
+      industryPending = inst.tech.isProjectUnlocked('ring_megastructure') === true;
+    } catch (err) {
+      aiIntegrationError(l.id, 'industry_lock_read_failed', 'R2.tech.isProjectUnlocked');
+      return;
+    }
+    industryPending = industryPending && l.industry.active === false && l.industry.doneDay === null;
+    const industryItems = [];
+    if (industryPending) {
+      for (const itemId of Object.keys(industryCost)) {
+        if (MARKET_GOODS[itemId]) industryItems.push(itemId);
+      }
+    }
+    // 有效目标：needs 目标或 waiting_market blockers 数量；T5 工业包在 pending 时取 max(needs, industryCost)，仅这些项。
     let inv = getResources(l.id);
+    const effectiveTargets = {};
+    for (const itemId of MARKET_IDS) {
+      const have = inv[itemId] || 0;
+      const targetRaw = Number(needs[itemId]);
+      if (Number.isFinite(targetRaw)) effectiveTargets[itemId] = Math.max(0, targetRaw);
+      else if (blockerNeeds[itemId] > 0) effectiveTargets[itemId] = have + blockerNeeds[itemId];
+    }
+    for (const itemId of industryItems) {
+      const cost = Number(industryCost[itemId]);
+      if (!Number.isFinite(cost)) continue;
+      effectiveTargets[itemId] = Math.max(effectiveTargets[itemId] || 0, cost);
+    }
+    // 1) 超过有效目标的库存（真实网络库存）按真实市场价卖出，单周期受限额约束；工业预留不得卖破。
     for (const itemId of MARKET_IDS) {
       const have = inv[itemId] || 0;
       if (have <= 0) continue;
-      const targetRaw = Number(needs[itemId]);
-      if (!Number.isFinite(targetRaw)) continue;
-      const surplus = have - Math.max(0, targetRaw);
+      const target = effectiveTargets[itemId];
+      if (target === undefined) continue;
+      const surplus = have - target;
       if (surplus <= 0) continue;
       const qty = Math.min(surplus, cfg.aiMarketSellLimit);
       if (qty > 0) {
@@ -3713,11 +3742,11 @@
         if (r.ok) inv = getResources(l.id);
       }
     }
-    // 2) 真实能量低于保留线时，卖出 needs 未列出物资到安全库存以上（仍只用真实库存）。
+    // 2) 真实能量低于保留线时，卖出没有有效目标的物资到安全库存以上（仍只用真实库存）。
     inv = getResources(l.id);
     if ((inv.energy_block || 0) < cfg.aiMarketEnergyReserve) {
       for (const itemId of MARKET_IDS) {
-        if (needs[itemId] !== undefined) continue;
+        if (Object.prototype.hasOwnProperty.call(effectiveTargets, itemId)) continue;
         const have = inv[itemId] || 0;
         const qty = Math.min(have - cfg.aiMarketSellReserve, cfg.aiMarketSellLimit);
         if (qty > 0) {
@@ -3727,27 +3756,28 @@
         }
       }
     }
-    // 3) 按 needs 目标补缺：waiting_market blockers 的 items 优先；needs 未列出的等待物资用 blockers 数量补缺。
-    const items = [];
-    for (const itemId of Object.keys(needs)) {
-      if (MARKET_GOODS[itemId]) items.push(itemId);
-    }
-    for (const itemId of priority) {
-      if (!items.includes(itemId) && MARKET_GOODS[itemId]) items.push(itemId);
-    }
+    // 3) 按有效目标补缺：waiting_market blockers items 第一，T5 工业包缺口项第二，其他 needs 最后。
+    const items = MARKET_IDS.filter(function (itemId) {
+      return itemId !== 'energy_block' && Object.prototype.hasOwnProperty.call(effectiveTargets, itemId);
+    });
     items.sort(function (a, b) {
-      const pa = priority.includes(a) ? 0 : 1;
-      const pb = priority.includes(b) ? 0 : 1;
-      return pa - pb;
+      let pa = 2;
+      let pb = 2;
+      if (priority.includes(a)) pa = 0;
+      else if (industryItems.includes(a)) pa = 1;
+      if (priority.includes(b)) pb = 0;
+      else if (industryItems.includes(b)) pb = 1;
+      if (pa !== pb) return pa - pb;
+      return MARKET_IDS.indexOf(a) - MARKET_IDS.indexOf(b);
     });
     for (const itemId of items) {
-      if (itemId === 'energy_block') continue; // 能量块是货币，不可交易
       const have = inv[itemId] || 0;
-      const targetRaw = Number(needs[itemId]);
-      const target = Number.isFinite(targetRaw) ? Math.max(0, targetRaw) : have + (blockerNeeds[itemId] || 0);
+      const target = effectiveTargets[itemId];
       const missing = Math.max(0, Math.ceil(target - have));
       if (missing <= 0) continue;
-      let qty = Math.min(missing, cfg.aiMarketBuyLimit);
+      const isIndustryItem = industryPending && industryItems.includes(itemId);
+      const buyLimit = isIndustryItem ? cfg.aiMarketIndustryBuyLimit : cfg.aiMarketBuyLimit;
+      let qty = Math.min(missing, buyLimit);
       const price = priceOf(itemId);
       if (price === null) continue;
       while (qty > 0) {
@@ -3786,7 +3816,7 @@
         out.push({ block: e.block, x: e.x, y: e.y, type: e.type, built });
       }
     } catch (err) {
-      aiIntegrationError(leaderId, 'ships_read_failed', 'R2.tech.getShips');
+      aiIntegrationError(inst.rec ? inst.rec.leaderId : '?', 'buildings_read_failed', 'dss.build.list');
       return null;
     }
     return out;
@@ -3972,6 +4002,7 @@
       if (!Array.isArray(list)) return null;
       return list.filter(function (s) { return s && (s.owner === leaderId || s.owner === null || s.owner === undefined); });
     } catch (err) {
+      aiIntegrationError(leaderId, 'ships_read_failed', 'R2.tech.getShips');
       return null;
     }
   }
