@@ -3153,7 +3153,7 @@
       }
     }
     // 数据库修复终端（每领袖最多 1 座；建在有核心的殖民地）
-    if (!S.terminals[l.id] && l.tech.tier >= 2) {
+    if (!S.terminals[l.id] && l.tech.tier >= 5) {
       let home = S.colonies[l.homeColony];
       if (!home || home.owner !== l.id || !home.hasCore) home = coreColonies(l.id)[0] || null;
       if (home) {

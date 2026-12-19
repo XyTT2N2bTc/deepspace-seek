@@ -1787,9 +1787,25 @@
    */
   R2.base._builtTypes = function () {
     const have = {};
+    // 升级后的建筑（research_station_2..5、assembler_2/3、shipyard_2/3 等）仍应满足基础类型的前置；
+    // 同层升级链的父类型由 upgrade.to 反查。
+    const parentOf = {};
+    for (const id of dss.build.ids()) {
+      const to = dss.build.field(id, 'upgrade.to');
+      if (typeof to === 'string' && to) {
+        parentOf[to] = id;
+      }
+    }
     for (const e of dss.build.list()) {
       if (dss.build.isBuilt({ block: e.block, x: e.x, y: e.y })) {
         have[e.type] = true;
+        let cur = e.type;
+        let guard = 0;
+        while (parentOf[cur] && guard < 20) {
+          cur = parentOf[cur];
+          have[cur] = true;
+          guard += 1;
+        }
       }
     }
     return have;

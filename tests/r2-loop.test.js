@@ -198,7 +198,7 @@ test('探索胜利（诊断前置）：终端→5 核心→20 天倒计时→vic
 });
 
 // ————— 4. 已知缺陷（todo）：研究站升级后，以 research_station 为前置的建筑被误判缺前置 —————
-test('研究站升级为 II 后仍应满足 research_station 前置（当前被误判，todo）', { todo: true }, () => {
+test('研究站升级为 II 后仍应满足 research_station 前置', () => {
   const { dss, B } = freshAll('deepseek', 2, 20261219);
   const core = dss.wormhole.coreOf('station_core');
   B.setAutoEnabled(false);
