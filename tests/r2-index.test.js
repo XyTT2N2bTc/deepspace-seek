@@ -36,6 +36,7 @@ const scripts = [
   'js/r2/r2-shell.js',
   'js/r2/r2-leader.js',
   'js/r2/r2-base-ui.js',
+  'js/r2/r2-fullscreen.js',
   'js/r2/r2-admin-kit.js',
   'js/r2/r2-screen-tech.js',
   'js/r2/r2-screen-shipyard.js',
@@ -53,6 +54,7 @@ const css = [
   'js/r2/r2-base-ui.css',
   'js/r2/r2-admin.css',
   'js/r2/r2-starmap.css',
+  'js/r2/r2-fullscreen.css',
 ];
 
 test('index.html 按顺序加载全部 R1/R2 经典脚本与 R2 样式', () => {
