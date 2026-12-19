@@ -3,7 +3,8 @@
 //   科技节点状态、解锁查询（建筑/配方/塔体/研究站等级/船体/模块/胜利项目）、玩家文化/领袖上下文、
 //   研究数据库存读取/扣除、最终科技效果汇总、存档提供者 r2_tech、dss.build.place 的科技门禁包装。
 // [公开接口]
-//   玩家：setPlayer(leaderOrObject[, culture])、setCulture(culture)、getPlayer()、syncPlayerFromWorld()
+//   玩家：setPlayer(leaderOrObject[, culture])、setCulture(culture)、getPlayer()、syncPlayerFromWorld()、tier(leaderId?)（可当数字比较）
+//   世界：syncWorld()、victoryTechNodes()（向 R2.world.setVictoryTechNodes 同步工业/探索项目节点）
 //   节点：getNodes([filter])、getNodeState(nodeId)、isUnlocked(nodeId)、canResearch(nodeId)、startResearch(nodeId)、
 //         currentResearch()、researchProgress()、cancelResearch()、refresh()、researchDays(nodeId)
 //   研究数据选择：getSelectedResearchDataLevel()、setResearchDataLevel(level)、maxResearchDataLevel()、isResearchDataLevelUnlocked(level)

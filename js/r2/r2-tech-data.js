@@ -6,7 +6,7 @@
 //   R2.tech.hullDefs（船体 ID → 定义）、hullOrder、moduleDefs（模块 ID → 定义）、moduleOrder
 //   R2.tech.leaderCultures（领袖 ID → 'east'|'west'）、leaders（领袖 ID → 中文名/最终科技节点）
 //   R2.tech.itemRecipe（船体/模块物品 ID → 装配厂配方 ID）、hullRecipeId(id)、moduleRecipeId(id)
-//   R2.tech.assemblerRecipes()（当前 dss.recipe 里 building 为 assembler 的全部配方，含 base 注册的）
+//   R2.tech.assemblerRecipes() / getAssemblerRecipes()（当前 dss.recipe 里 building 为 assembler 的全部配方，含 base 注册的）
 //   R2.tech.getHull(id)、getModule(id)、getNode(id)（只读定义；未知返回 null 或 undefined，见各函数说明）
 // [本模块占用的 R1 ID]
 //   物品：hull_t2_explorer、hull_t3_cn、hull_t3_us、hull_t4_cn、hull_t4_us、hull_t5_cn、hull_t5_us；
